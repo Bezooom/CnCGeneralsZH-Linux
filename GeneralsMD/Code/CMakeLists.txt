@@ -600,7 +600,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_include_directories(vulkanbackend PRIVATE
     ${WW} ${WW}/WWLib ${WW}/WWMath
     ${CMAKE_CURRENT_SOURCE_DIR}/Platform/vk_d3d8_compat)
-  target_compile_definitions(vulkanbackend PUBLIC VK_NO_PROTOTYPES PRIVATE VK_USE_PLATFORM_XLIB_KHR)
+  target_compile_definitions(vulkanbackend PUBLIC VK_NO_PROTOTYPES PRIVATE VK_USE_PLATFORM_XLIB_KHR VK_USE_PLATFORM_WAYLAND_KHR)
   target_compile_options(vulkanbackend PRIVATE -include "${WW}/WWLib/win.h")
   target_link_libraries(vulkanbackend PUBLIC dl)
   # ww3d_d3d9.h routes device calls into the bridge when GENERALS_VK is on; the game links
@@ -887,11 +887,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     ${GED}/Source/Win32Device/GameClient/Win32DIMouse.cpp
     ${GED}/Source/Win32Device/GameClient/Win32DIKeyboard.cpp
   )
-  list(APPEND GAMEENGINEDEVICE_SOURCES
-    ${CMAKE_CURRENT_SOURCE_DIR}/Platform/PAL_Input.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Platform/PAL_Window.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Platform/PAL_Vulkan.cpp
-  )
+	  list(APPEND GAMEENGINEDEVICE_SOURCES
+	    ${CMAKE_CURRENT_SOURCE_DIR}/Platform/PAL_Input.cpp
+	    ${CMAKE_CURRENT_SOURCE_DIR}/Platform/PAL_Window.cpp
+	    ${CMAKE_CURRENT_SOURCE_DIR}/Platform/PAL_Vulkan.cpp
+	    ${CMAKE_CURRENT_SOURCE_DIR}/Platform/xdg-shell-protocol.cpp
+	  )
   # Compile every device translation unit without linking the device or renderer.
   add_library(gameenginedevice_linux_compile OBJECT EXCLUDE_FROM_ALL
     ${GAMEENGINEDEVICE_SOURCES})
@@ -1004,9 +1005,12 @@ target_link_libraries(generals PRIVATE
   compression wwdownload benchmark eabrowserdispatch profile debug gamespy ffshader
   ${DEBUG_SYSTEM_LIBS}
   "-Wl,--end-group"
-  Vulkan::Vulkan
-  -lX11
-  ${FREETYPE_LIBRARIES})
+	  Vulkan::Vulkan
+	  -lX11
+	  -lwayland-client
+	  -lwayland-cursor
+	  -lxkbcommon
+	  ${FREETYPE_LIBRARIES})
 include(GNUInstallDirs)
 install(TARGETS generals RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(TARGETS milesstub binkstub LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
@@ -1313,10 +1317,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_tests_properties(test_vk_pipeline PROPERTIES LABELS "linux;vulkan;renderer" TIMEOUT 15)
 
     # Milestone M2.4: Native Vulkan X11 Swapchain & Presentation Test
-    add_executable(test_vk_swapchain
-      ${TESTS}/test_vk_swapchain.cpp
-      ${CMAKE_CURRENT_SOURCE_DIR}/Platform/PAL_Vulkan.cpp
-      ${CMAKE_CURRENT_SOURCE_DIR}/Platform/PAL_Window.cpp)
+	    add_executable(test_vk_swapchain
+	      ${TESTS}/test_vk_swapchain.cpp
+	      ${CMAKE_CURRENT_SOURCE_DIR}/Platform/PAL_Vulkan.cpp
+	      ${CMAKE_CURRENT_SOURCE_DIR}/Platform/PAL_Window.cpp
+	      ${CMAKE_CURRENT_SOURCE_DIR}/Platform/xdg-shell-protocol.cpp)
     set_target_properties(test_vk_swapchain PROPERTIES CXX_STANDARD 17)
     target_include_directories(test_vk_swapchain PRIVATE
       ${TESTS} ${CMAKE_CURRENT_SOURCE_DIR}/Platform
@@ -1324,9 +1329,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
       ${CMAKE_CURRENT_SOURCE_DIR}/GameEngine/Include
       ${CMAKE_CURRENT_SOURCE_DIR}/GameEngineDevice/Include
       ${WW} ${WW}/WWLib ${WW}/LinuxDX)
-    target_link_libraries(test_vk_swapchain PRIVATE test_harness debuglib Vulkan::Vulkan -lX11)
-    add_test(NAME test_vk_swapchain COMMAND test_vk_swapchain)
-    set_tests_properties(test_vk_swapchain PROPERTIES LABELS "linux;vulkan;renderer" TIMEOUT 120)
+	    target_link_libraries(test_vk_swapchain PRIVATE test_harness debuglib Vulkan::Vulkan -lX11 -lwayland-client -lwayland-cursor -lxkbcommon)
+	    add_test(NAME test_vk_swapchain COMMAND test_vk_swapchain)
+	    set_tests_properties(test_vk_swapchain PROPERTIES LABELS "linux;vulkan;renderer" TIMEOUT 120 ENVIRONMENT "GENERALS_WINDOW=x11")
 
     # The game's embedded modules, not a private copy. A depth image or a matrix with no
     # ColMajor/MatrixStride still draws on NVIDIA and fails here on lavapipe.
@@ -1358,9 +1363,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_include_directories(test_pal PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Platform)
   set_tests_properties(test_pal PROPERTIES LABELS "linux;pal" TIMEOUT 10)
 
-  add_executable(test_pal_window
-    ${TESTS}/test_pal_window.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Platform/PAL_Window.cpp)
+	  add_executable(test_pal_window
+	    ${TESTS}/test_pal_window.cpp
+	    ${CMAKE_CURRENT_SOURCE_DIR}/Platform/PAL_Window.cpp
+	    ${CMAKE_CURRENT_SOURCE_DIR}/Platform/xdg-shell-protocol.cpp)
   set_target_properties(test_pal_window PROPERTIES CXX_STANDARD 17)
   target_include_directories(test_pal_window PRIVATE
     ${TESTS} ${CMAKE_CURRENT_SOURCE_DIR}/Platform
@@ -1368,9 +1374,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     ${CMAKE_CURRENT_SOURCE_DIR}/GameEngine/Include
     ${CMAKE_CURRENT_SOURCE_DIR}/GameEngineDevice/Include
     ${WW} ${WW}/WWLib ${WW}/LinuxDX)
-  target_link_libraries(test_pal_window PRIVATE test_harness debuglib -lX11)
-  add_test(NAME test_pal_window COMMAND test_pal_window)
-  set_tests_properties(test_pal_window PROPERTIES LABELS "linux;pal" TIMEOUT 10)
+	  target_link_libraries(test_pal_window PRIVATE test_harness debuglib -lX11 -lwayland-client -lwayland-cursor -lxkbcommon)
+	  add_test(NAME test_pal_window COMMAND test_pal_window)
+	  set_tests_properties(test_pal_window PROPERTIES LABELS "linux;pal" TIMEOUT 10 ENVIRONMENT "GENERALS_WINDOW=x11")
 endif()
 
 # bink_smoke validates the hand-reconstructed Bink ABI against the real

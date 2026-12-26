@@ -9,6 +9,7 @@ bool VkGfx_Requested();
 // Linux: the X11 display connection and window the swapchain presents into (PAL_Window owns both).
 // Call before the device is created; not needed with GENERALS_OFFSCREEN=1.
 void VkGfx_SetX11Window(void* display, unsigned long window);
+void VkGfx_SetWaylandWindow(void* display, void* surface);
 IDirect3D8* WINAPI VkGfx_Direct3DCreate8(UINT sdkVersion);
 // Benchmark films as video (ZH_BENCH_FILM_VIDEO): frames asked for with VkGfx_StreamFrame() are read back without waiting and piped as an
 // uncompressed AVI into an encoder process (ZH_BENCH_FFMPEG, default ffmpeg.exe on the PATH; ZH_BENCH_FILM_ENCODER, default h264_nvenc).

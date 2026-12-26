@@ -17,6 +17,8 @@ typedef struct PlatformWindowInfo {
     bool isWindowed;
     bool isActive;
     bool shouldQuit;
+    void *waylandDisplay;      // struct wl_display*
+    void *waylandSurface;      // struct wl_surface*
 } PlatformWindowInfo;
 
 bool Platform_CreateWindow(const char *title, int width, int height, bool windowed);

@@ -21,9 +21,19 @@ extern void Platform_ResetKeys(void);
 extern Win32Mouse *TheWin32Mouse;
 #include <cstdlib>
 #include <cstdio>
+#include <cstring>
+#include <poll.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <linux/input-event-codes.h>
+
+#include <wayland-client.h>
+#include <wayland-cursor.h>
+#include <xkbcommon/xkbcommon.h>
+#include "xdg-shell-client-protocol.h"
 
 static PlatformWindowInfo s_info = {
-    nullptr, 0, 800, 600, 800, 600, true, true, false
+    nullptr, 0, 800, 600, 800, 600, true, true, false, nullptr, nullptr
 };
 
 static Atom s_wmDeleteMessage = 0;
@@ -73,9 +83,489 @@ static unsigned char X11KeyToScanCode(KeySym keysym, unsigned int keycode)
     }
 }
 
+// ---- native Wayland window and input ---------------------------------------------------------
+
+struct WaylandState {
+    wl_display *display = nullptr;
+    wl_registry *registry = nullptr;
+    wl_compositor *compositor = nullptr;
+    wl_shm *shm = nullptr;
+    xdg_wm_base *wmBase = nullptr;
+    wl_seat *seat = nullptr;
+    wl_keyboard *keyboard = nullptr;
+    wl_pointer *pointer = nullptr;
+    wl_output *output = nullptr;
+    wl_surface *surface = nullptr;
+    xdg_surface *xdgSurface = nullptr;
+    xdg_toplevel *toplevel = nullptr;
+    wl_surface *cursorSurface = nullptr;
+    wl_cursor_theme *cursorTheme = nullptr;
+    wl_cursor *cursor = nullptr;
+    xkb_context *xkbContext = nullptr;
+    xkb_keymap *xkbKeymap = nullptr;
+    xkb_state *xkbState = nullptr;
+    int configuredWidth = 0;
+    int configuredHeight = 0;
+    int outputWidth = 0;
+    int outputHeight = 0;
+    int pointerX = 0;
+    int pointerY = 0;
+    bool configured = false;
+    bool fullscreen = false;
+    wl_registry_listener registryListener = {};
+    xdg_wm_base_listener wmBaseListener = {};
+    xdg_surface_listener xdgSurfaceListener = {};
+    xdg_toplevel_listener xdgToplevelListener = {};
+    wl_seat_listener seatListener = {};
+    wl_keyboard_listener keyboardListener = {};
+    wl_pointer_listener pointerListener = {};
+    wl_output_listener outputListener = {};
+};
+
+static WaylandState s_wl;
+
+static void wayland_send_mouse(int x, int y, UINT msg, WPARAM wParam, DWORD time)
+{
+    if (s_info.gameWidth > 0 && s_info.width > 0 && s_info.width != s_info.gameWidth) {
+        x = (int)((long long)x * s_info.gameWidth / s_info.width);
+    }
+    if (s_info.gameHeight > 0 && s_info.height > 0 && s_info.height != s_info.gameHeight) {
+        y = (int)((long long)y * s_info.gameHeight / s_info.height);
+    }
+    LPARAM lParam = (LPARAM)(((y & 0xFFFF) << 16) | (x & 0xFFFF));
+    if (TheWin32Mouse) {
+        TheWin32Mouse->addWin32Event(msg, wParam, lParam, time);
+    }
+}
+
+static uint32_t wayland_xkb_mods = 0;
+
+static unsigned char wayland_key_to_scan_code(xkb_keysym_t sym, uint32_t keycode)
+{
+    return X11KeyToScanCode((KeySym)sym, keycode);
+}
+
+static void wayland_pointer_enter(void *, wl_pointer *pointer, uint32_t serial, wl_surface *, wl_fixed_t sx, wl_fixed_t sy)
+{
+    if (s_wl.cursorSurface && s_wl.cursor && s_wl.cursor->image_count > 0) {
+        wl_cursor_image *image = s_wl.cursor->images[0];
+        wl_pointer_set_cursor(pointer, serial, s_wl.cursorSurface, image->hotspot_x, image->hotspot_y);
+        wl_surface_attach(s_wl.cursorSurface, wl_cursor_image_get_buffer(image), 0, 0);
+        wl_surface_damage(s_wl.cursorSurface, 0, 0, image->width, image->height);
+        wl_surface_commit(s_wl.cursorSurface);
+    }
+    s_wl.pointerX = wl_fixed_to_int(sx);
+    s_wl.pointerY = wl_fixed_to_int(sy);
+    wayland_send_mouse(s_wl.pointerX, s_wl.pointerY, WM_MOUSEMOVE, 0, 0);
+}
+
+static void wayland_pointer_leave(void *, wl_pointer *, uint32_t, wl_surface *)
+{
+}
+
+static void wayland_pointer_motion(void *, wl_pointer *, uint32_t time, wl_fixed_t sx, wl_fixed_t sy)
+{
+    s_wl.pointerX = wl_fixed_to_int(sx);
+    s_wl.pointerY = wl_fixed_to_int(sy);
+    wayland_send_mouse(s_wl.pointerX, s_wl.pointerY, WM_MOUSEMOVE, 0, (DWORD)time);
+}
+
+static void wayland_pointer_button(void *, wl_pointer *, uint32_t serial, uint32_t time, uint32_t button, uint32_t state)
+{
+    (void)serial;
+    const bool down = (state == WL_POINTER_BUTTON_STATE_PRESSED);
+    UINT msg = 0;
+    if (button == BTN_LEFT) msg = down ? WM_LBUTTONDOWN : WM_LBUTTONUP;
+    else if (button == BTN_RIGHT) msg = down ? WM_RBUTTONDOWN : WM_RBUTTONUP;
+    else if (button == BTN_MIDDLE) msg = down ? WM_MBUTTONDOWN : WM_MBUTTONUP;
+    if (msg) {
+        wayland_send_mouse(s_wl.pointerX, s_wl.pointerY, msg, 0, (DWORD)time);
+    }
+}
+
+static void wayland_pointer_axis(void *, wl_pointer *, uint32_t time, uint32_t axis, wl_fixed_t value)
+{
+    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL || value == 0) {
+        return;
+    }
+    const double v = wl_fixed_to_double(value);
+    const WPARAM wParam = (v > 0) ? (WPARAM)((-120) << 16) : (WPARAM)(120 << 16);
+    wayland_send_mouse(s_wl.pointerX, s_wl.pointerY, WM_MOUSEWHEEL, wParam, (DWORD)time);
+}
+
+static void wayland_pointer_frame(void *, wl_pointer *)
+{
+}
+
+static void wayland_keyboard_keymap(void *, wl_keyboard *, uint32_t format, int32_t fd, uint32_t size)
+{
+    if (format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1) {
+        void *map = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
+        if (map != MAP_FAILED) {
+            if (!s_wl.xkbContext) {
+                s_wl.xkbContext = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+            }
+            xkb_keymap *km = xkb_keymap_new_from_string(s_wl.xkbContext, (const char *)map, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+            if (km) {
+                xkb_state *ks = xkb_state_new(km);
+                if (ks) {
+                    if (s_wl.xkbState) xkb_state_unref(s_wl.xkbState);
+                    if (s_wl.xkbKeymap) xkb_keymap_unref(s_wl.xkbKeymap);
+                    s_wl.xkbKeymap = km;
+                    s_wl.xkbState = ks;
+                } else {
+                    xkb_keymap_unref(km);
+                }
+            }
+            munmap(map, size);
+        }
+    }
+    close(fd);
+}
+
+static void wayland_keyboard_enter(void *, wl_keyboard *, uint32_t, wl_surface *, wl_array *)
+{
+    s_info.isActive = true;
+    if (TheWin32Mouse) {
+        TheWin32Mouse->lostFocus(FALSE);
+    }
+}
+
+static void wayland_keyboard_leave(void *, wl_keyboard *, uint32_t, wl_surface *)
+{
+    s_info.isActive = false;
+    if (TheWin32Mouse) {
+        TheWin32Mouse->lostFocus(TRUE);
+    }
+    Platform_ResetKeys();
+}
+
+static void wayland_keyboard_key(void *, wl_keyboard *, uint32_t, uint32_t time, uint32_t key, uint32_t state)
+{
+    const bool down = (state == WL_KEYBOARD_KEY_STATE_PRESSED);
+    xkb_keysym_t sym = XKB_KEY_NoSymbol;
+    if (s_wl.xkbState) {
+        sym = xkb_state_key_get_one_sym(s_wl.xkbState, key + 8);
+    }
+    const unsigned char scanCode = wayland_key_to_scan_code(sym, key + 8);
+    if (scanCode != KEY_NONE) {
+        Platform_AddKeyEvent(scanCode, down);
+    }
+    if (s_wl.xkbState) {
+        xkb_state_update_key(s_wl.xkbState, key + 8, down ? XKB_KEY_DOWN : XKB_KEY_UP);
+    }
+    (void)time;
+}
+
+static void wayland_keyboard_modifiers(void *, wl_keyboard *, uint32_t, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group)
+{
+    wayland_xkb_mods = depressed | latched | locked | group;
+    if (s_wl.xkbState) {
+        xkb_state_update_mask(s_wl.xkbState, depressed, latched, locked, 0, 0, group);
+    }
+}
+
+static void wayland_keyboard_repeat_info(void *, wl_keyboard *, int32_t, int32_t)
+{
+}
+
+static void wayland_seat_capabilities(void *, wl_seat *seat, uint32_t caps)
+{
+    if ((caps & WL_SEAT_CAPABILITY_POINTER) && !s_wl.pointer) {
+        s_wl.pointer = wl_seat_get_pointer(seat);
+        wl_pointer_add_listener(s_wl.pointer, &s_wl.pointerListener, &s_wl);
+    } else if (!(caps & WL_SEAT_CAPABILITY_POINTER) && s_wl.pointer) {
+        if (wl_proxy_get_version((wl_proxy *)s_wl.pointer) >= 3) wl_pointer_release(s_wl.pointer);
+        s_wl.pointer = nullptr;
+    }
+    if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !s_wl.keyboard) {
+        s_wl.keyboard = wl_seat_get_keyboard(seat);
+        wl_keyboard_add_listener(s_wl.keyboard, &s_wl.keyboardListener, &s_wl);
+    } else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && s_wl.keyboard) {
+        if (wl_proxy_get_version((wl_proxy *)s_wl.keyboard) >= 3) wl_keyboard_release(s_wl.keyboard);
+        s_wl.keyboard = nullptr;
+    }
+}
+
+static void wayland_seat_name(void *, wl_seat *, const char *)
+{
+}
+
+static void wayland_xdg_wm_base_ping(void *, xdg_wm_base *wmBase, uint32_t serial)
+{
+    xdg_wm_base_pong(wmBase, serial);
+}
+
+static void wayland_output_geometry(void *, wl_output *, int32_t, int32_t, int32_t, int32_t, int32_t, const char *, const char *, int32_t)
+{
+}
+
+static void wayland_output_mode(void *, wl_output *, uint32_t flags, int32_t width, int32_t height, int32_t)
+{
+    if ((flags & WL_OUTPUT_MODE_CURRENT) && width > 0 && height > 0) {
+        s_wl.outputWidth = width;
+        s_wl.outputHeight = height;
+    }
+}
+
+static void wayland_output_done(void *, wl_output *)
+{
+}
+
+static void wayland_output_scale(void *, wl_output *, int32_t)
+{
+}
+
+static void wayland_xdg_surface_configure(void *, xdg_surface *surface, uint32_t serial)
+{
+    xdg_surface_ack_configure(surface, serial);
+    s_wl.configured = true;
+    if (s_wl.configuredWidth > 0 && s_wl.configuredHeight > 0) {
+        s_info.width = s_wl.configuredWidth;
+        s_info.height = s_wl.configuredHeight;
+    }
+}
+
+static void wayland_xdg_toplevel_configure(void *, xdg_toplevel *, int32_t width, int32_t height, wl_array *states)
+{
+    s_wl.fullscreen = false;
+    if (states && states->data) {
+        const uint32_t *list = (const uint32_t *)states->data;
+        for (size_t i = 0; i < states->size / sizeof(uint32_t); ++i) {
+            if (list[i] == XDG_TOPLEVEL_STATE_FULLSCREEN) {
+                s_wl.fullscreen = true;
+            }
+        }
+    }
+    if (width > 0 && height > 0) {
+        s_wl.configuredWidth = width;
+        s_wl.configuredHeight = height;
+    }
+}
+
+static void wayland_xdg_toplevel_close(void *, xdg_toplevel *)
+{
+    s_info.shouldQuit = true;
+    PostQuitMessage(0);
+}
+
+static void wayland_xdg_toplevel_configure_bounds(void *, xdg_toplevel *, int32_t, int32_t)
+{
+}
+
+static void wayland_xdg_toplevel_wm_capabilities(void *, xdg_toplevel *, wl_array *)
+{
+}
+
+static void wayland_registry_global(void *, wl_registry *registry, uint32_t name, const char *interface, uint32_t version)
+{
+    if (strcmp(interface, wl_compositor_interface.name) == 0 && !s_wl.compositor) {
+        uint32_t v = version < 4 ? version : 4;
+        s_wl.compositor = (wl_compositor *)wl_registry_bind(registry, name, &wl_compositor_interface, v);
+    } else if (strcmp(interface, wl_shm_interface.name) == 0 && !s_wl.shm) {
+        s_wl.shm = (wl_shm *)wl_registry_bind(registry, name, &wl_shm_interface, 1);
+    } else if (strcmp(interface, xdg_wm_base_interface.name) == 0 && !s_wl.wmBase) {
+        uint32_t v = version < 4 ? version : 4;
+        s_wl.wmBase = (xdg_wm_base *)wl_registry_bind(registry, name, &xdg_wm_base_interface, v);
+        xdg_wm_base_add_listener(s_wl.wmBase, &s_wl.wmBaseListener, &s_wl);
+    } else if (strcmp(interface, wl_seat_interface.name) == 0 && !s_wl.seat) {
+        uint32_t v = version < 4 ? version : 4;
+        s_wl.seat = (wl_seat *)wl_registry_bind(registry, name, &wl_seat_interface, v);
+        wl_seat_add_listener(s_wl.seat, &s_wl.seatListener, &s_wl);
+    } else if (strcmp(interface, wl_output_interface.name) == 0 && !s_wl.output) {
+        uint32_t v = version < 3 ? version : 3;
+        s_wl.output = (wl_output *)wl_registry_bind(registry, name, &wl_output_interface, v);
+        wl_output_add_listener(s_wl.output, &s_wl.outputListener, &s_wl);
+    }
+}
+
+static void wayland_registry_global_remove(void *, wl_registry *, uint32_t)
+{
+}
+
+static void wayland_init_listeners()
+{
+    s_wl.registryListener.global = wayland_registry_global;
+    s_wl.registryListener.global_remove = wayland_registry_global_remove;
+    s_wl.wmBaseListener.ping = wayland_xdg_wm_base_ping;
+    s_wl.xdgSurfaceListener.configure = wayland_xdg_surface_configure;
+    s_wl.xdgToplevelListener.configure = wayland_xdg_toplevel_configure;
+    s_wl.xdgToplevelListener.close = wayland_xdg_toplevel_close;
+    s_wl.xdgToplevelListener.configure_bounds = wayland_xdg_toplevel_configure_bounds;
+    s_wl.xdgToplevelListener.wm_capabilities = wayland_xdg_toplevel_wm_capabilities;
+    s_wl.seatListener.capabilities = wayland_seat_capabilities;
+    s_wl.seatListener.name = wayland_seat_name;
+    s_wl.keyboardListener.keymap = wayland_keyboard_keymap;
+    s_wl.keyboardListener.enter = wayland_keyboard_enter;
+    s_wl.keyboardListener.leave = wayland_keyboard_leave;
+    s_wl.keyboardListener.key = wayland_keyboard_key;
+    s_wl.keyboardListener.modifiers = wayland_keyboard_modifiers;
+    s_wl.keyboardListener.repeat_info = wayland_keyboard_repeat_info;
+    s_wl.pointerListener.enter = wayland_pointer_enter;
+    s_wl.pointerListener.leave = wayland_pointer_leave;
+    s_wl.pointerListener.motion = wayland_pointer_motion;
+    s_wl.pointerListener.button = wayland_pointer_button;
+    s_wl.pointerListener.axis = wayland_pointer_axis;
+    s_wl.pointerListener.frame = wayland_pointer_frame;
+    s_wl.outputListener.geometry = wayland_output_geometry;
+    s_wl.outputListener.mode = wayland_output_mode;
+    s_wl.outputListener.done = wayland_output_done;
+    s_wl.outputListener.scale = wayland_output_scale;
+}
+
+static void wayland_cleanup()
+{
+    if (s_wl.xkbState) xkb_state_unref(s_wl.xkbState);
+    if (s_wl.xkbKeymap) xkb_keymap_unref(s_wl.xkbKeymap);
+    if (s_wl.xkbContext) xkb_context_unref(s_wl.xkbContext);
+    s_wl.xkbState = nullptr;
+    s_wl.xkbKeymap = nullptr;
+    s_wl.xkbContext = nullptr;
+    if (s_wl.keyboard) {
+        if (wl_proxy_get_version((wl_proxy *)s_wl.keyboard) >= 3) wl_keyboard_release(s_wl.keyboard);
+        s_wl.keyboard = nullptr;
+    }
+    if (s_wl.pointer) {
+        if (wl_proxy_get_version((wl_proxy *)s_wl.pointer) >= 3) wl_pointer_release(s_wl.pointer);
+        s_wl.pointer = nullptr;
+    }
+    if (s_wl.seat) wl_seat_destroy(s_wl.seat);
+    if (s_wl.output && wl_proxy_get_version((wl_proxy *)s_wl.output) >= 3) wl_output_release(s_wl.output);
+    if (s_wl.cursorTheme) wl_cursor_theme_destroy(s_wl.cursorTheme);
+    if (s_wl.cursorSurface) wl_surface_destroy(s_wl.cursorSurface);
+    if (s_wl.toplevel) xdg_toplevel_destroy(s_wl.toplevel);
+    if (s_wl.xdgSurface) xdg_surface_destroy(s_wl.xdgSurface);
+    if (s_wl.surface) wl_surface_destroy(s_wl.surface);
+    if (s_wl.wmBase) xdg_wm_base_destroy(s_wl.wmBase);
+    if (s_wl.shm) wl_shm_destroy(s_wl.shm);
+    if (s_wl.compositor) wl_compositor_destroy(s_wl.compositor);
+    if (s_wl.registry) wl_registry_destroy(s_wl.registry);
+    if (s_wl.display) {
+        wl_display_flush(s_wl.display);
+        wl_display_disconnect(s_wl.display);
+    }
+    s_wl = WaylandState();
+    s_info.waylandDisplay = nullptr;
+    s_info.waylandSurface = nullptr;
+}
+
+static bool wayland_wanted()
+{
+    const char *e = getenv("GENERALS_WINDOW");
+    if (e && e[0]) {
+        if (strcmp(e, "x11") == 0) return false;
+        if (strcmp(e, "wayland") == 0) return true;
+    }
+    if (getenv("WAYLAND_DISPLAY") == nullptr || getenv("XDG_RUNTIME_DIR") == nullptr) return false;
+    return true;
+}
+
+static bool wayland_create_window(const char *title, int width, int height, bool windowed)
+{
+    wl_display *display = wl_display_connect(nullptr);
+    if (!display) return false;
+    wayland_init_listeners();
+    s_wl.display = display;
+    s_wl.registry = wl_display_get_registry(display);
+    wl_registry_add_listener(s_wl.registry, &s_wl.registryListener, &s_wl);
+    wl_display_roundtrip(display);
+    if (!s_wl.compositor || !s_wl.wmBase) {
+        wayland_cleanup();
+        return false;
+    }
+    s_wl.xkbContext = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+
+    s_wl.surface = wl_compositor_create_surface(s_wl.compositor);
+    s_wl.xdgSurface = xdg_wm_base_get_xdg_surface(s_wl.wmBase, s_wl.surface);
+    xdg_surface_add_listener(s_wl.xdgSurface, &s_wl.xdgSurfaceListener, &s_wl);
+    s_wl.toplevel = xdg_surface_get_toplevel(s_wl.xdgSurface);
+    xdg_toplevel_add_listener(s_wl.toplevel, &s_wl.xdgToplevelListener, &s_wl);
+    xdg_toplevel_set_title(s_wl.toplevel, title ? title : "Command and Conquer Generals");
+    xdg_toplevel_set_app_id(s_wl.toplevel, "generals");
+    if (windowed && width > 0 && height > 0) {
+        xdg_toplevel_set_min_size(s_wl.toplevel, width, height);
+        xdg_toplevel_set_max_size(s_wl.toplevel, width, height);
+    }
+    if (!windowed) {
+        xdg_toplevel_set_fullscreen(s_wl.toplevel, nullptr);
+    }
+
+    if (s_wl.compositor && s_wl.shm) {
+        s_wl.cursorSurface = wl_compositor_create_surface(s_wl.compositor);
+        s_wl.cursorTheme = wl_cursor_theme_load(nullptr, 24, s_wl.shm);
+        if (s_wl.cursorTheme) {
+            s_wl.cursor = wl_cursor_theme_get_cursor(s_wl.cursorTheme, "left_ptr");
+            if (!s_wl.cursor) s_wl.cursor = wl_cursor_theme_get_cursor(s_wl.cursorTheme, "default");
+        }
+    }
+
+    wl_surface_commit(s_wl.surface);
+    wl_display_flush(display);
+    for (int i = 0; i < 8 && !s_wl.configured; ++i) {
+        if (wl_display_roundtrip(display) < 0) break;
+    }
+
+    s_info.waylandDisplay = display;
+    s_info.waylandSurface = s_wl.surface;
+    s_info.width = s_wl.configuredWidth > 0 ? s_wl.configuredWidth : (width > 0 ? width : 800);
+    s_info.height = s_wl.configuredHeight > 0 ? s_wl.configuredHeight : (height > 0 ? height : 600);
+    s_info.gameWidth = width > 0 ? width : s_info.width;
+    s_info.gameHeight = height > 0 ? height : s_info.height;
+    s_info.isWindowed = windowed;
+    s_info.isActive = true;
+    s_info.shouldQuit = false;
+    ApplicationHWnd = (HWND)(uintptr_t)s_wl.surface;
+    return true;
+}
+
+static void wayland_pump_events()
+{
+    if (!s_wl.display) return;
+    if (wl_display_prepare_read(s_wl.display) == 0) {
+        struct pollfd pfd;
+        pfd.fd = wl_display_get_fd(s_wl.display);
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        if (poll(&pfd, 1, 0) > 0) {
+            wl_display_read_events(s_wl.display);
+        } else {
+            wl_display_cancel_read(s_wl.display);
+        }
+    }
+    wl_display_dispatch_pending(s_wl.display);
+    wl_display_flush(s_wl.display);
+}
+
+static void wayland_set_fullscreen(bool fullscreen)
+{
+    if (!s_wl.toplevel) return;
+    if (fullscreen) xdg_toplevel_set_fullscreen(s_wl.toplevel, nullptr);
+    else xdg_toplevel_unset_fullscreen(s_wl.toplevel);
+    wl_display_flush(s_wl.display);
+    s_info.isWindowed = !fullscreen;
+}
+
+static void wayland_resize_window(int width, int height)
+{
+    if (!s_wl.toplevel || width <= 0 || height <= 0) return;
+    if (s_info.isWindowed) {
+        xdg_toplevel_set_min_size(s_wl.toplevel, width, height);
+        xdg_toplevel_set_max_size(s_wl.toplevel, width, height);
+        s_info.width = width;
+        s_info.height = height;
+    }
+    s_info.gameWidth = width;
+    s_info.gameHeight = height;
+    wl_display_flush(s_wl.display);
+}
+
 bool Platform_CreateWindow(const char *title, int width, int height, bool windowed)
 {
-    if (s_info.x11Display != nullptr) {
+    if (s_info.x11Display != nullptr || s_info.waylandDisplay != nullptr) {
+        return true;
+    }
+
+    if (wayland_wanted() && wayland_create_window(title, width, height, windowed)) {
         return true;
     }
 
@@ -167,6 +657,10 @@ bool Platform_CreateWindow(const char *title, int width, int height, bool window
 
 void Platform_PumpEvents(void)
 {
+    if (s_info.waylandDisplay != nullptr) {
+        wayland_pump_events();
+        return;
+    }
     if (!s_info.x11Display) {
         return;
     }
@@ -289,6 +783,9 @@ void Platform_PumpEvents(void)
 
 void Platform_DestroyWindow(void)
 {
+    if (s_info.waylandDisplay != nullptr) {
+        wayland_cleanup();
+    }
     if (s_info.x11Display) {
         Display *display = (Display *)s_info.x11Display;
         if (s_info.x11Window) {
@@ -310,11 +807,15 @@ PlatformWindowInfo *Platform_GetWindowInfo(void)
 
 bool Platform_IsWindowCreated(void)
 {
-    return s_info.x11Display != nullptr || s_info.isActive;
+    return s_info.x11Display != nullptr || s_info.waylandDisplay != nullptr || s_info.isActive;
 }
 
 void Platform_SetFullscreen(bool fullscreen)
 {
+    if (s_info.waylandDisplay != nullptr) {
+        wayland_set_fullscreen(fullscreen);
+        return;
+    }
     if (!s_info.x11Display || !s_info.x11Window) return;
     Display *display = (Display *)s_info.x11Display;
     Window window = (Window)s_info.x11Window;
@@ -340,6 +841,10 @@ void Platform_SetFullscreen(bool fullscreen)
 
 void Platform_ResizeWindow(int width, int height)
 {
+    if (s_info.waylandDisplay != nullptr) {
+        wayland_resize_window(width, height);
+        return;
+    }
     if (!s_info.x11Display || !s_info.x11Window || width <= 0 || height <= 0) return;
     Display *display = (Display *)s_info.x11Display;
     Window window = (Window)s_info.x11Window;
@@ -382,6 +887,16 @@ static int GetCardinalProperty(Display *display, Window w, const char *name, uns
 bool Platform_FitWindowedResolution(int *width, int *height)
 {
     if (!width || !height || *width <= 0 || *height <= 0) return false;
+    if (s_info.waylandDisplay != nullptr) {
+        if (s_wl.outputWidth <= 0 || s_wl.outputHeight <= 0) return false;
+        const int maxW = s_wl.outputWidth - 80;
+        const int maxH = s_wl.outputHeight - 120;
+        if (maxW <= 0 || maxH <= 0) return false;
+        bool changed = false;
+        if (*width > maxW) { *width = maxW; changed = true; }
+        if (*height > maxH) { *height = maxH; changed = true; }
+        return changed;
+    }
     if (!s_info.x11Display || !s_info.x11Window) return false;
     Display *display = (Display *)s_info.x11Display;
     Window window = (Window)s_info.x11Window;

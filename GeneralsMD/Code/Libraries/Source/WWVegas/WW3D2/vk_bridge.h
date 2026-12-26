@@ -116,6 +116,7 @@ struct Rect
 // ---- availability and device lifetime --------------------------------------------------------------
 bool Requested();
 void SetX11Window(void *display, unsigned long window);
+void SetWaylandWindow(void *display, void *surface);
 // 1 when a device was created and the backend is active; 0 otherwise (*outDevice stays null).
 int CreateDevice(const PresentParameters &pp, uint32_t adapter, uint32_t deviceType,
                  uint32_t behaviorFlags, void **outDevice);

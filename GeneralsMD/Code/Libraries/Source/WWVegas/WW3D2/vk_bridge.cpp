@@ -69,6 +69,7 @@ namespace vkb
 
 bool Requested() { return VkGfx_Requested(); }
 void SetX11Window(void *display, unsigned long window) { VkGfx_SetX11Window(display, window); }
+void SetWaylandWindow(void *display, void *surface) { VkGfx_SetWaylandWindow(display, surface); }
 
 int CreateDevice(const PresentParameters &p, uint32_t adapter, uint32_t deviceType,
                  uint32_t behaviorFlags, void **outDevice)

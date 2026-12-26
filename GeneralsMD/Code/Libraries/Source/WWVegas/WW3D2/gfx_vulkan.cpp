@@ -34,6 +34,11 @@
 
 using namespace gfxmem;
 
+#if defined(VK_USE_PLATFORM_WAYLAND_KHR)
+struct wl_display;
+struct wl_surface;
+#endif
+
 namespace
 {
 
@@ -65,10 +70,18 @@ void Log(const char* fmt, ...)
 
 #ifdef VK_USE_PLATFORM_WIN32_KHR
 #define VKFN_SURFACE_CREATE(X) X(vkCreateWin32SurfaceKHR)
-#elif defined(VK_USE_PLATFORM_XLIB_KHR)
-#define VKFN_SURFACE_CREATE(X) X(vkCreateXlibSurfaceKHR)
 #else
-#define VKFN_SURFACE_CREATE(X)
+#if defined(VK_USE_PLATFORM_XLIB_KHR)
+#define VKFN_XLIB_SURFACE_CREATE(X) X(vkCreateXlibSurfaceKHR)
+#else
+#define VKFN_XLIB_SURFACE_CREATE(X)
+#endif
+#if defined(VK_USE_PLATFORM_WAYLAND_KHR)
+#define VKFN_WAYLAND_SURFACE_CREATE(X) X(vkCreateWaylandSurfaceKHR)
+#else
+#define VKFN_WAYLAND_SURFACE_CREATE(X)
+#endif
+#define VKFN_SURFACE_CREATE(X) VKFN_XLIB_SURFACE_CREATE(X) VKFN_WAYLAND_SURFACE_CREATE(X)
 #endif
 
 #define VKFN_GLOBAL(X) X(vkCreateInstance) X(vkEnumerateInstanceExtensionProperties)
@@ -223,6 +236,8 @@ struct Backend
 	HWND window = nullptr;
 	void* xlibDisplay = nullptr;			// Linux: the X11 Display* and Window of the game window (VkGfx_SetX11Window)
 	unsigned long xlibWindow = 0;
+	void* waylandDisplay = nullptr;			// Linux: the Wayland wl_display* and wl_surface* of the game window (VkGfx_SetWaylandWindow)
+	void* waylandSurface = nullptr;
 
 	VkSwapchainKHR swapchain = VK_NULL_HANDLE;
 	VkFormat swapFormat = VK_FORMAT_B8G8R8A8_UNORM;
@@ -564,8 +579,17 @@ bool CreateSwapchain()
 		ext = caps.currentExtent;
 		if (ext.width == 0xFFFFFFFFu)
 		{
-			ext.width = std::max<uint32_t>(caps.minImageExtent.width, std::min<uint32_t>(caps.maxImageExtent.width, (uint32_t)(rc.right - rc.left)));
-			ext.height = std::max<uint32_t>(caps.minImageExtent.height, std::min<uint32_t>(caps.maxImageExtent.height, (uint32_t)(rc.bottom - rc.top)));
+#if defined(VK_USE_PLATFORM_WAYLAND_KHR)
+			if (B.waylandSurface && B.requestedExtent.width && B.requestedExtent.height)
+			{
+				ext = B.requestedExtent;
+			}
+			else
+#endif
+			{
+				ext.width = std::max<uint32_t>(caps.minImageExtent.width, std::min<uint32_t>(caps.maxImageExtent.width, (uint32_t)(rc.right - rc.left)));
+				ext.height = std::max<uint32_t>(caps.minImageExtent.height, std::min<uint32_t>(caps.maxImageExtent.height, (uint32_t)(rc.bottom - rc.top)));
+			}
 		}
 		if (ext.width == 0 || ext.height == 0)
 			return false;		// minimised
@@ -1096,14 +1120,26 @@ bool CreateInstanceAndDevice(HWND window)
 	if (!B.offscreen)
 	{
 #ifdef VK_USE_PLATFORM_WIN32_KHR
-		instExt.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
-		instExt.push_back(VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
-#elif defined(VK_USE_PLATFORM_XLIB_KHR)
-		instExt.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
+	instExt.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
+	instExt.push_back(VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
+#elif defined(VK_USE_PLATFORM_XLIB_KHR) || defined(VK_USE_PLATFORM_WAYLAND_KHR)
+	instExt.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
+#if defined(VK_USE_PLATFORM_WAYLAND_KHR)
+	if (B.waylandSurface)
+		instExt.push_back(VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME);
+	else
+#endif
+#if defined(VK_USE_PLATFORM_XLIB_KHR)
 		instExt.push_back(VK_KHR_XLIB_SURFACE_EXTENSION_NAME);
 #else
-		Log("window surface is not implemented in this build; set GENERALS_OFFSCREEN=1");
+	{
+		Log("no window surface implementation in this build; set GENERALS_OFFSCREEN=1");
 		return false;
+	}
+#endif
+#else
+	Log("window surface is not implemented in this build; set GENERALS_OFFSCREEN=1");
+	return false;
 #endif
 	}
 	const uint32_t baseExtCount = (uint32_t)instExt.size();
@@ -1142,13 +1178,29 @@ bool CreateInstanceAndDevice(HWND window)
 		sci.hinstance = GetModuleHandle(nullptr); sci.hwnd = window;
 		if (vkCreateWin32SurfaceKHR(B.instance, &sci, nullptr, &B.surface) != VK_SUCCESS) { Log("surface creation failed"); return false; }
 	}
-#elif defined(VK_USE_PLATFORM_XLIB_KHR)
+#elif defined(VK_USE_PLATFORM_XLIB_KHR) || defined(VK_USE_PLATFORM_WAYLAND_KHR)
 	if (!B.offscreen)
 	{
-		if (!B.xlibDisplay || !B.xlibWindow) { Log("xlib window not set (VkGfx_SetX11Window)"); return false; }
-		VkXlibSurfaceCreateInfoKHR sci{ VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR };
-		sci.dpy = (Display*)B.xlibDisplay; sci.window = (Window)B.xlibWindow;
-		if (vkCreateXlibSurfaceKHR(B.instance, &sci, nullptr, &B.surface) != VK_SUCCESS) { Log("xlib surface creation failed"); return false; }
+#if defined(VK_USE_PLATFORM_WAYLAND_KHR)
+		if (B.waylandSurface)
+		{
+			if (!B.waylandDisplay) { Log("wayland display not set (VkGfx_SetWaylandWindow)"); return false; }
+			VkWaylandSurfaceCreateInfoKHR sci{ VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR };
+			sci.display = (struct wl_display*)B.waylandDisplay; sci.surface = (struct wl_surface*)B.waylandSurface;
+			if (vkCreateWaylandSurfaceKHR(B.instance, &sci, nullptr, &B.surface) != VK_SUCCESS) { Log("wayland surface creation failed"); return false; }
+		}
+		else
+#endif
+#if defined(VK_USE_PLATFORM_XLIB_KHR)
+		{
+			if (!B.xlibDisplay || !B.xlibWindow) { Log("xlib window not set (VkGfx_SetX11Window)"); return false; }
+			VkXlibSurfaceCreateInfoKHR sci{ VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR };
+			sci.dpy = (Display*)B.xlibDisplay; sci.window = (Window)B.xlibWindow;
+			if (vkCreateXlibSurfaceKHR(B.instance, &sci, nullptr, &B.surface) != VK_SUCCESS) { Log("xlib surface creation failed"); return false; }
+		}
+#else
+		{ Log("no window surface implementation in this build"); return false; }
+#endif
 	}
 #endif
 
@@ -3403,6 +3455,17 @@ void VkGfx_SetX11Window(void* display, unsigned long window)
 	// Linux: the X11 connection and window the surface is made for (PAL_Window owns both).
 	B.xlibDisplay = display;
 	B.xlibWindow = window;
+	B.waylandDisplay = nullptr;
+	B.waylandSurface = nullptr;
+}
+
+void VkGfx_SetWaylandWindow(void* display, void* surface)
+{
+	// Linux: the Wayland display and wl_surface the swapchain presents into (PAL_Window owns both).
+	B.waylandDisplay = display;
+	B.waylandSurface = surface;
+	B.xlibDisplay = nullptr;
+	B.xlibWindow = 0;
 }
 
 bool VkGfx_Requested()
@@ -3574,6 +3637,7 @@ void VkGfx_SetSceneReferred(int) {}
 void VkGfx_ScorchRelief(float) {}
 void VkGfx_ClearDynamicLights() {}
 void VkGfx_SetX11Window(void*, unsigned long) {}
+void VkGfx_SetWaylandWindow(void*, void*) {}
 void VkGfx_RequestScreenshot(const char*) {}
 bool VkGfx_StreamOpen(const char*, int) { return false; }
 void VkGfx_StreamFrame() {}

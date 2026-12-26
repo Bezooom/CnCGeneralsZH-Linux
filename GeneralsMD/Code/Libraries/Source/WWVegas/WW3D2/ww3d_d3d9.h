@@ -2936,7 +2936,10 @@ struct IDirect3D9 {
 #if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
     if (vk_backend_state()) {
       PlatformWindowInfo *winInfo = Platform_GetWindowInfo();
-      if (winInfo) vkb::SetX11Window(winInfo->x11Display, winInfo->x11Window);
+      if (winInfo && winInfo->waylandDisplay && winInfo->waylandSurface)
+        vkb::SetWaylandWindow(winInfo->waylandDisplay, winInfo->waylandSurface);
+      else if (winInfo)
+        vkb::SetX11Window(winInfo->x11Display, winInfo->x11Window);
       void* device8 = nullptr;
       if (vkb::CreateDevice(vk_make_present_params(pp), adapter, type, behavior, &device8)) {
         s_linuxDevice.m_vk = device8;
