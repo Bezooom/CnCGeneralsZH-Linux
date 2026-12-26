@@ -2,10 +2,10 @@
 <!-- best-readme-template -->
 <div align="center">
 
-<h1 align="center">C&C Generals: Zero Hour на Linux (Vulkan / SDL3)</h1>
+<h1 align="center">C&C Generals: Zero Hour на Linux (Vulkan / Wayland / X11)</h1>
 
 <p align="center">
-  C&C Generals: Zero Hour нативно на Linux (Vulkan / SDL3) на основе CnCGeneralsZH-Reforged: сборка, замеры X11 vs Wayland, заметки по рендеру. Игровые файлы — свои.
+  C&C Generals: Zero Hour нативно на Linux (Vulkan / Wayland / X11) на основе CnCGeneralsZH-Reforged: сборка, замеры X11 vs Wayland, заметки по рендеру. Игровые файлы — свои.
   <br />
   <br />
   <a href="https://github.com/Bezooom/CnCGeneralsZH-Linux/tree/HEAD/docs"><strong>Документация »</strong></a> · <a href="https://github.com/Bezooom/CnCGeneralsZH-Linux/issues/new?labels=bug">Сообщить об ошибке</a> · <a href="https://github.com/Bezooom/CnCGeneralsZH-Linux/issues/new?labels=enhancement">Предложить улучшение</a> · <a href="README_EN.md">English</a>
@@ -46,7 +46,7 @@
 **Проверено на тестовой системе: Ubuntu 24.04 LTS, x86_64, NVIDIA GeForce RTX 3090 24 GB, X11 / Wayland.**
 
 ![Platform](https://img.shields.io/badge/Platform-Linux%20x86__64%20%7C%20Steam%20Deck-blue)
-![Renderer](https://img.shields.io/badge/Renderer-Vulkan%20%7C%20SDL3-brightgreen)
+![Renderer](https://img.shields.io/badge/Renderer-Vulkan%20%7C%20Wayland%20%2F%20X11-brightgreen)
 ![Model](https://img.shields.io/badge/Distribution-OpenRA%20Style%20%28BYOG%29-orange)
 ![Hardware](https://img.shields.io/badge/Tested%20on-RTX%203090-purple)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0%20%2B%20EA%20terms-blue)](LICENSE.md)
@@ -158,7 +158,7 @@
 
 ## Благодарности за графику и звук
 
-- **asafb2k и проект [zero-hour-remake](https://github.com/asafb2k/zero-hour-remake)** - спасибо за графику, модели, эффекты, PBR-текстуры и Vulkan-бэкенд. Из релиза `v0.1.0` используются `Remake*.big` (подключаются отдельным модом, не входят в репозиторий); Vulkan-бэкенд и часть кода портированы в Linux-слой (`860327d1`, `c60e3af6`, `39318290`, `3e8787f0`, `fab5f12f`). Проект распространяется под GPL v3 с дополнительными условиями EA.
+- **asafb2k и проект [zero-hour-remake](https://github.com/asafb2k/zero-hour-remake)** - спасибо за графику, модели, эффекты, аудио, PBR-текстуры и Vulkan-бэкенд. Из релиза `v0.1.0` используются `Remake*.big` (подключаются отдельным модом, не входят в репозиторий); Vulkan-бэкенд и часть кода портированы в Linux-слой (`860327d1`, `c60e3af6`, `39318290`, `3e8787f0`, `fab5f12f`). Проект распространяется под GPL-3.0-or-later с дополнительными условиями EA.
 - **TheSuperHackers** - [GeneralsRussianLoca](https://github.com/TheSuperHackers/GeneralsRussianLoca) стала основой русской локализации и озвучки.
 - **ACE Music Flash** - четыре сгенерированных трека для меню, США, Китая и GLA.
 - **Qwen3-TTS VoiceDesign и Qwen-Image 2.1 (ComfyUI)** - озвучка отсутствовавших реплик и новый фон экрана загрузки.
@@ -168,7 +168,7 @@
 <p>
 <img src="https://img.shields.io/badge/C%2B%2B-17-00599C?style=for-the-badge&logo=cplusplus&logoColor=white" alt="C++" />
 <img src="https://img.shields.io/badge/Vulkan-1.1-AC162C?style=for-the-badge&logo=vulkan&logoColor=white" alt="Vulkan" />
-<img src="https://img.shields.io/badge/SDL-3-1D4ED8?style=for-the-badge" alt="SDL" />
+<img src="https://img.shields.io/badge/Wayland%20%2F%20X11-1D4ED8?style=for-the-badge" alt="Wayland / X11" />
 <img src="https://img.shields.io/badge/CMake-build-064F8C?style=for-the-badge&logo=cmake&logoColor=white" alt="CMake" />
 <img src="https://img.shields.io/badge/Linux-x86__64-FCC624?style=for-the-badge&logo=linux&logoColor=white" alt="Linux" />
 </p>
@@ -211,7 +211,7 @@ cd CnCGeneralsZH-Reforged
 - **Electronic Arts** — исходный код *Command & Conquer: Generals* и *Zero Hour*, открытый в 2025 году под GPL v3 с дополнительными условиями EA: [electronicarts/CnC_Generals_Zero_Hour](https://github.com/electronicarts/CnC_Generals_Zero_Hour).
 - **Olcay Seygan** — проект [CnCGeneralsZH-Reforged](https://github.com/olcayseygan/CnCGeneralsZH-Reforged) (64-бит, Vulkan / Metal / D3D11, SDL3). Этот репозиторий основан на его дереве и сохраняет его историю коммитов; большая часть кода движка — его работа и работа сообщества.
 - **TheSuperHackers** — [GeneralsGameCode](https://github.com/TheSuperHackers/GeneralsGameCode), модернизация кодовой базы.
-- **asafb2k и [zero-hour-remake](https://github.com/asafb2k/zero-hour-remake)** - графика, модели, эффекты, PBR-текстуры и Vulkan-бэкенд (подробности в разделе «Благодарности за графику и звук»).
+- **asafb2k и [zero-hour-remake](https://github.com/asafb2k/zero-hour-remake)** - графика, модели, эффекты, аудио, PBR-текстуры и Vulkan-бэкенд (подробности в разделе «Благодарности за графику и звук»).
 - **TheSuperHackers** - [GeneralsRussianLoca](https://github.com/TheSuperHackers/GeneralsRussianLoca), основа русской локализации и озвучки.
 - **ACE Music Flash; Qwen3-TTS и Qwen-Image 2.1** - сгенерированная музыка, русские реплики и фон загрузочного экрана.
 - Мой вклад (Bezooom): Linux-сборка и проверка на Ubuntu 24.04, замеры X11 / Wayland, заметки по рендеру, документация и предложения в апстрим (список выше).

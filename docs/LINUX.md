@@ -1,9 +1,11 @@
 # Linux port
 
-This fork builds and runs Command & Conquer: Generals Zero Hour on Linux. The game content is the
-2003 release, unchanged; what this fork adds is the layer underneath it: the engine's Direct3D 8
-calls are decoded into one canonical vertex format and replayed through Vulkan, and PAL supplies
-the files, timing, registry, input and window the engine expects from Windows.
+This fork builds and runs Command & Conquer: Generals Zero Hour on Linux. The retail game content
+is the 2003 release, unchanged; what this fork adds is the layer underneath it: the engine's
+Direct3D 8 calls are decoded into one canonical vertex format and replayed through Vulkan, and PAL
+supplies the files, timing, registry, input and window the engine expects from Windows. The fork
+also tracks a few generated or community replacements under `GeneralsMD/Code/Data/` (Russian
+strings and voice-over, generated soundtrack tracks, and the loading-screen texture).
 
 The work is tracked in [`PORT_TO_LINUX_PLAN.md`](../PORT_TO_LINUX_PLAN.md). Current fork
 progress, remake credits and verification notes are in [`PROGRESS.md`](PROGRESS.md).
@@ -15,7 +17,9 @@ progress, remake credits and verification notes are in [`PROGRESS.md`](PROGRESS.
 - Vulkan loader and headers, with a working Vulkan 1.1 device
 - OpenAL, libav (for audio and video)
 - Wayland client libraries (`wayland-client`, `wayland-cursor`, `xkbcommon`) and Xlib (`libx11`)
-- SDL2 is not used
+- SDL2/SDL3 are not used for the window; PAL talks to Wayland (`wayland-client`, `wayland-cursor`,
+  `xkbcommon`) and X11 (`libx11`) directly. CMake still contains a legacy SDL2 probe, but it is not
+  required by the native Linux window path.
 
 ## Build and test
 
@@ -46,7 +50,8 @@ after the forced FPS limiter was removed; measurements are specific to that scen
 | PAL: files, timing, registry, input, window | `GeneralsMD/Code/Platform/PAL_*.cpp` |
 | Direct3D 8 to Vulkan shim | `GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/ww3d_d3d9.h`, `GeneralsMD/Code/Platform/PAL_Vulkan.cpp` |
 | Native Wayland window, Vulkan surface and Wayland/X11 input | `GeneralsMD/Code/Platform/PAL_Window.cpp`, `PAL_Vulkan.cpp` |
-| Remake effects, model states and loading-screen texture | `W3DRemakeFx.cpp`, `W3DModelDraw.cpp`, `Code/Data/Art/Textures/` |
+| Remake effects and model states | `W3DRemakeFx.cpp`, `W3DModelDraw.cpp` |
+| Generated loading-screen texture | `Code/Data/Art/Textures/Mp_Loaduserinterface_00b.tga` |
 | Tests, including the Vulkan smoke and PAL suites | `GeneralsMD/Code/Tests` |
 
 The Vulkan surface owns its own Xlib connection, closed before the window's. Sharing the window's

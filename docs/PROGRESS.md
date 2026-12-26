@@ -13,7 +13,8 @@
 
 - Нативный Vulkan-бэкенд, портированный из
   [asafb2k/zero-hour-remake](https://github.com/asafb2k/zero-hour-remake): Direct3D 8-интерфейсы
-  движка транслируются в Vulkan 1.3 без Vulkan loader в рантайме.
+  движка транслируются в Vulkan 1.3 без линковки Vulkan loader; бэкенд сам открывает
+  `libvulkan.so.1` через `dlopen` (`VK_NO_PROTOTYPES`).
 - Нативное окно Wayland (`xdg-shell`, `wayland-client`, `xkbcommon`) и Vulkan-поверхность Wayland;
   X11-путь остаётся запасным. Коммит `92ebc104`.
 - Портированы remake-эффекты, состояния моделей, HLOD/LOD, шасси и гусеницы техники, включая
@@ -94,7 +95,7 @@
   атласа кнопок и панелей меню, экраны загрузки одиночной кампании, победы и поражения.
 - Не все подписи вне основных меню проверены на длину строк; часть служебных имён в лобби и
   загрузке может оставаться на английском.
-- XWayland по-прежнему медленный; для минимальной задержки нужен нативный Wayland-путь.
+- XWayland по-прежнему медленный; используйте нативный Wayland или X11 вместо XWayland.
 
 ## Благодарности
 
@@ -102,18 +103,21 @@
   под GPL v3 с дополнительными условиями EA:
   [electronicarts/CnC_Generals_Zero_Hour](https://github.com/electronicarts/CnC_Generals_Zero_Hour).
 - **Olcay Seygan** - [CnCGeneralsZH-Reforged](https://github.com/olcayseygan/CnCGeneralsZH-Reforged):
-  64-битный движок, Vulkan/Metal/D3D11, SDL3; наш репозиторий основан на этом дереве и сохраняет
-  его историю.
+  64-битный движок, Vulkan/Metal/D3D11 и SDL3 в апстриме; наш репозиторий основан на этом дереве
+  и сохраняет его историю, а Linux-слой использует Wayland/X11 напрямую.
 - **TheSuperHackers** - [GeneralsGameCode](https://github.com/TheSuperHackers/GeneralsGameCode):
   модернизация и очистка кодовой базы; и
   [GeneralsRussianLoca](https://github.com/TheSuperHackers/GeneralsRussianLoca): основа русской
   локализации и озвучки.
 - **asafb2k и проект [zero-hour-remake](https://github.com/asafb2k/zero-hour-remake)** - огромное
-  спасибо за графику, модели, эффекты и Vulkan-бэкенд. Из релиза `v0.1.0` используются
-  `Remake*.big` (графика, модели, эффекты, PBR-текстуры), а его Vulkan-бэкенд и часть кода
+  спасибо за графику, модели, эффекты, аудио и Vulkan-бэкенд. Из релиза `v0.1.0` используются
+  `Remake*.big` (графика, модели, эффекты, аудио, PBR-текстуры), а его Vulkan-бэкенд и часть кода
   портированы в наш Linux-слой (`860327d1`, `c60e3af6`, `39318290`, `3e8787f0`, `fab5f12f`).
-  Проект распространяется под GPL v3 с дополнительными условиями EA; ассеты zero-hour-remake не
-  переупаковываются в этот репозиторий, а подключаются пользователем как отдельный мод.
+  Проект распространяется под GPL-3.0-or-later с дополнительными условиями EA; ассеты
+  zero-hour-remake не переупаковываются в этот репозиторий, а подключаются пользователем как
+  отдельный мод. Сгенерированные нами ассеты (русские Qwen TTS WAV, треки ACE Music Flash и
+  `Mp_Loaduserinterface_00b.tga` от Qwen-Image) отслеживаются в `Code/Data/` и не являются
+  ассетами zero-hour-remake.
 - **ACE Music Flash** - четыре сгенерированных трека для меню, США, Китая и GLA.
 - **Qwen3-TTS VoiceDesign и Qwen-Image 2.1 (ComfyUI)** - озвучка отсутствовавших русских реплик и
   новый фон экрана загрузки.

@@ -2,10 +2,10 @@
 <!-- best-readme-template -->
 <div align="center">
 
-<h1 align="center">C&C Generals: Zero Hour on Linux (Vulkan / SDL3)</h1>
+<h1 align="center">C&C Generals: Zero Hour on Linux (Vulkan / Wayland / X11)</h1>
 
 <p align="center">
-  C&C Generals: Zero Hour natively on Linux (Vulkan / SDL3), based on CnCGeneralsZH-Reforged: build, X11 vs Wayland measurements, renderer notes. Bring your own game data.
+  C&C Generals: Zero Hour natively on Linux (Vulkan / Wayland / X11), based on CnCGeneralsZH-Reforged: build, X11 vs Wayland measurements, renderer notes. Bring your own game data.
   <br />
   <br />
   <a href="https://github.com/Bezooom/CnCGeneralsZH-Linux/tree/HEAD/docs"><strong>Docs »</strong></a> · <a href="https://github.com/Bezooom/CnCGeneralsZH-Linux/issues/new?labels=bug">Report Bug</a> · <a href="https://github.com/Bezooom/CnCGeneralsZH-Linux/issues/new?labels=enhancement">Request Feature</a> · <a href="README.md">Русский</a>
@@ -46,7 +46,7 @@
 **Tested on hardware: Ubuntu 24.04 LTS, x86_64, NVIDIA GeForce RTX 3090 24 GB, X11 / Wayland.**
 
 ![Platform](https://img.shields.io/badge/Platform-Linux%20x86__64%20%7C%20Steam%20Deck-blue)
-![Renderer](https://img.shields.io/badge/Renderer-Vulkan%20%7C%20SDL3-brightgreen)
+![Renderer](https://img.shields.io/badge/Renderer-Vulkan%20%7C%20Wayland%20%2F%20X11-brightgreen)
 ![Model](https://img.shields.io/badge/Distribution-OpenRA%20Style%20%28BYOG%29-orange)
 ![Hardware](https://img.shields.io/badge/Tested%20on-RTX%203090-purple)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0%20%2B%20EA%20terms-blue)](LICENSE.md)
@@ -178,7 +178,7 @@ Observations and optimizations are documented and offered to the canonical Refor
 - **Electronic Arts** — *Command & Conquer: Generals* and *Zero Hour* source code, released in 2025 under GPL v3 with EA additional terms: [electronicarts/CnC_Generals_Zero_Hour](https://github.com/electronicarts/CnC_Generals_Zero_Hour).
 - **Olcay Seygan** — [CnCGeneralsZH-Reforged](https://github.com/olcayseygan/CnCGeneralsZH-Reforged) (64-bit, Vulkan / Metal / D3D11, SDL3). This repository is based on that tree and keeps its commit history; most of the engine code is his and the community's work.
 - **TheSuperHackers** — [GeneralsGameCode](https://github.com/TheSuperHackers/GeneralsGameCode), codebase modernization.
-- **asafb2k and [zero-hour-remake](https://github.com/asafb2k/zero-hour-remake)** - graphics, models, effects, PBR textures and the Vulkan backend (details in the "Graphics and Audio Credits" section).
+- **asafb2k and [zero-hour-remake](https://github.com/asafb2k/zero-hour-remake)** - graphics, models, effects, audio, PBR textures and the Vulkan backend (details in the "Graphics and Audio Credits" section).
 - **TheSuperHackers** - [GeneralsRussianLoca](https://github.com/TheSuperHackers/GeneralsRussianLoca), the base for the Russian localization and voice-over.
 - **ACE Music Flash; Qwen3-TTS and Qwen-Image 2.1** - generated music, Russian voice lines and the loading-screen background.
 - My part (Bezooom): Linux build and testing on Ubuntu 24.04, X11 / Wayland measurements, renderer notes, documentation and upstream proposals (listed above).
@@ -225,7 +225,7 @@ Short fork status; the detailed list with commits, checks and known limits is in
 
 ## Graphics and Audio Credits
 
-- **asafb2k and [zero-hour-remake](https://github.com/asafb2k/zero-hour-remake)** - thank you for the graphics, models, effects, PBR textures and Vulkan backend. The `v0.1.0` `Remake*.big` archives are loaded as a separate mod and are not part of this repository; the Vulkan backend and parts of the code were ported into the Linux layer (`860327d1`, `c60e3af6`, `39318290`, `3e8787f0`, `fab5f12f`). The project is distributed under GPL v3 with EA additional terms.
+- **asafb2k and [zero-hour-remake](https://github.com/asafb2k/zero-hour-remake)** - thank you for the graphics, models, effects, audio, PBR textures and Vulkan backend. The `v0.1.0` `Remake*.big` archives are loaded as a separate mod and are not part of this repository; the Vulkan backend and parts of the code were ported into the Linux layer (`860327d1`, `c60e3af6`, `39318290`, `3e8787f0`, `fab5f12f`). The project is distributed under GPL-3.0-or-later with EA additional terms.
 - **TheSuperHackers** - [GeneralsRussianLoca](https://github.com/TheSuperHackers/GeneralsRussianLoca) is the base for the Russian localization and voice-over.
 - **ACE Music Flash** - four generated tracks for menu, USA, China and GLA.
 - **Qwen3-TTS VoiceDesign and Qwen-Image 2.1 (ComfyUI)** - missing Russian voice lines and the new loading-screen background.
@@ -235,7 +235,7 @@ Short fork status; the detailed list with commits, checks and known limits is in
 <p>
 <img src="https://img.shields.io/badge/C%2B%2B-17-00599C?style=for-the-badge&logo=cplusplus&logoColor=white" alt="C++" />
 <img src="https://img.shields.io/badge/Vulkan-1.1-AC162C?style=for-the-badge&logo=vulkan&logoColor=white" alt="Vulkan" />
-<img src="https://img.shields.io/badge/SDL-3-1D4ED8?style=for-the-badge" alt="SDL" />
+<img src="https://img.shields.io/badge/Wayland%20%2F%20X11-1D4ED8?style=for-the-badge" alt="Wayland / X11" />
 <img src="https://img.shields.io/badge/CMake-build-064F8C?style=for-the-badge&logo=cmake&logoColor=white" alt="CMake" />
 <img src="https://img.shields.io/badge/Linux-x86__64-FCC624?style=for-the-badge&logo=linux&logoColor=white" alt="Linux" />
 </p>
