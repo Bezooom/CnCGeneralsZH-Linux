@@ -111,6 +111,7 @@
 #else
 #include "WW3D2/scene.h"
 #endif
+#include "WW3D2/vk_engine_hooks.h"
 #include "W3DDevice/GameClient/W3DPoly.h"
 #include "W3DDevice/GameClient/W3DCustomScene.h"
 
@@ -1905,7 +1906,8 @@ void HeightMapRenderObjClass::Render(RenderInfoClass & rinfo)
 	
 	Int i,j,devicePasses;
 	W3DShaderManager::ShaderTypes st;
-	Bool doCloud = TheGlobalData->m_useCloudMap;
+	// the native Vulkan renderer draws its own moving cloud shadows instead of the game's cloud texture
+	Bool doCloud = TheGlobalData->m_useCloudMap && !VkGfx_CloudShadowsReplaceGameClouds();
 
 	Matrix3D tm(Transform);
 #if 0 // There is some weirdness sometimes with the dx8 static buffers.
@@ -2468,7 +2470,8 @@ void HeightMapRenderObjClass::renderExtraBlendTiles(void)
 
 			W3DShaderManager::ShaderTypes st = W3DShaderManager::ST_ROAD_BASE;
 
-			Bool doCloud = TheGlobalData->m_useCloudMap;
+			// the native Vulkan renderer draws its own moving cloud shadows instead of the game's cloud texture
+			Bool doCloud = TheGlobalData->m_useCloudMap && !VkGfx_CloudShadowsReplaceGameClouds();
 			if (TheGlobalData->m_timeOfDay == TIME_OF_DAY_NIGHT) {
 				doCloud = false;
 			}

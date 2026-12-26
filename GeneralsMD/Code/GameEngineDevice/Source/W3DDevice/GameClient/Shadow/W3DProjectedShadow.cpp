@@ -57,6 +57,7 @@
 #endif
 #include "WW3D2/mesh.h"
 #include "WW3D2/meshmdl.h"
+#include "WW3D2/vk_engine_hooks.h"
 #include "WW3D2/assetmgr.h"
 #include "WW3D2/texproject.h"
 #include "WW3D2/dx8renderer.h"
@@ -1530,7 +1531,9 @@ Int W3DProjectedShadowManager::renderShadows(RenderInfoClass & rinfo)
  	nShadowDecalVertsInBuf = 0xffff;
  	nShadowDecalIndicesInBuf = 0xffff;
 
-	if (TheGlobalData->m_useShadowDecals)
+	// The native Vulkan renderer draws object shadows from its shadow map: only the object shadows are skipped here, the decals
+	// (range circles of superweapons, the radar scan, ...) are not shadows and still have to be drawn.
+	if (TheGlobalData->m_useShadowDecals && !VkGfx_ShadowMapsActive())
 	{
 		// Render the object
 		TheDX8MeshRenderer.Set_Camera(&rinfo.Camera);

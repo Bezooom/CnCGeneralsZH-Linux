@@ -53,6 +53,7 @@ static void drawFramerateBar(void);
 #include "Common/GlobalData.h"
 #include "Common/OptionsCatalog.h"
 #include "dx8wrapper.h"
+#include "WW3D2/vk_engine_hooks.h"
 #include "ffprobe.h"
 #include "ffshadercache.h"
 #include "dx11runtime.h"
@@ -1145,6 +1146,10 @@ void W3DDisplay::init( void )
 	{
 		SortingRendererClass::SetMinVertexBufferSize(1);
 	}
+	// settings of the native Vulkan renderer (Options.ini has no keys for them in this tree: the
+	// defaults above are used, and environment variables such as GENERALS_POST and
+	// GENERALS_SHADOWS still override them). Must run before the device is made.
+	VkGfx_Configure( VkGfx_Settings() );
 	if (WW3D::Init(
 		ApplicationHWnd
 		) != WW3D_ERROR_OK)
@@ -2512,6 +2517,33 @@ AGAIN:
 				if (numRenderTargetPolygons || numRenderTargetVertices)
 					Debug_Statistics::Record_DX8_Polys_And_Vertices(numRenderTargetPolygons,numRenderTargetVertices,ShaderClass::_PresetOpaqueShader);
 
+				// The native Vulkan renderer draws the 3D world into its HDR image: everything between
+				// VkGfx_BeginScene3D and VkGfx_EndScene3D goes through the post processing chain, and the
+				// interface drawn afterwards lands straight on the screen. Without the native renderer
+				// both calls return without doing anything.
+				if (TheGameLogic)
+					VkGfx_SetGameTime( (Real)TheGameLogic->getFrame() / 30.0f );
+				{
+					// the map's sun: the first object light of the current time of day, the one the stencil shadows are cast from
+					const Coord3D &sunLight = TheGlobalData->m_terrainObjectsLighting[TheGlobalData->m_timeOfDay][0].lightPos;
+					const GlobalData::TerrainLighting &light = TheGlobalData->m_terrainObjectsLighting[TheGlobalData->m_timeOfDay][0];
+					const float ambient[3] = { light.ambient.red, light.ambient.green, light.ambient.blue };
+					const float diffuse[3] = { light.diffuse.red, light.diffuse.green, light.diffuse.blue };
+					VkGfx_SetSceneLighting(ambient, diffuse);
+					for (Int li = 1; li < MAX_GLOBAL_LIGHTS; ++li)
+					{
+						const GlobalData::TerrainLighting &fl = TheGlobalData->m_terrainObjectsLighting[TheGlobalData->m_timeOfDay][li];
+						const float toLight[3] = { -fl.lightPos.x, -fl.lightPos.y, -fl.lightPos.z };
+						const float fd[3] = { li < TheGlobalData->m_numGlobalLights ? fl.diffuse.red : 0.0f, li < TheGlobalData->m_numGlobalLights ? fl.diffuse.green : 0.0f, li < TheGlobalData->m_numGlobalLights ? fl.diffuse.blue : 0.0f };
+						VkGfx_SetFillLight(li, toLight, fd);
+					}
+					static const float emissiveByTime[TIME_OF_DAY_COUNT] = { 0.30f, 0.35f, 0.30f, 0.60f, 1.0f };
+					const Int tod = TheGlobalData->m_timeOfDay;
+					VkGfx_SetEnvironment((tod >= 0 && tod < TIME_OF_DAY_COUNT) ? emissiveByTime[tod] : 0.30f, TheGlobalData->m_weather == WEATHER_SNOWY ? 1.0f : 0.0f);
+					VkGfx_SetSceneReferred(0);		// no remake asset pack in this tree: the stock tone chain
+					VkGfx_BeginScene3D(-sunLight.x, -sunLight.y, -sunLight.z);
+				}
+
 				// draw all views of the world
 #ifdef DEBUG_LOGGING
 				Int64 tSceneStart, tSceneEnd, tUIEnd;
@@ -2522,6 +2554,7 @@ AGAIN:
 #endif
 #endif
 				drawViews();
+				VkGfx_EndScene3D();
 #ifdef DEBUG_LOGGING
 #ifdef _WIN32
 				QueryPerformanceCounter( (LARGE_INTEGER *)&tSceneEnd );

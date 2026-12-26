@@ -98,6 +98,7 @@
 #else
 #include "WW3D2/scene.h"
 #endif
+#include "WW3D2/vk_engine_hooks.h"
 #include "W3DDevice/GameClient/W3DPoly.h"
 #include "W3DDevice/GameClient/W3DCustomScene.h"
 
@@ -477,7 +478,8 @@ void FlatHeightMapRenderObjClass::Render(RenderInfoClass & rinfo)
 	
 	Int devicePasses;
 	W3DShaderManager::ShaderTypes st;
-	Bool doCloud = TheGlobalData->m_useCloudMap;
+	// the native Vulkan renderer draws its own moving cloud shadows instead of the game's cloud texture
+	Bool doCloud = TheGlobalData->m_useCloudMap && !VkGfx_CloudShadowsReplaceGameClouds();
 
 	Matrix3D tm(Transform);
 	// If there are trees, tell them to draw at the transparent time to draw.

@@ -58,6 +58,7 @@
 #include "WW3D2/camera.h"
 #include "WW3D2/dx8renderer.h"
 #include "WW3D2/sortingrenderer.h"
+#include "WW3D2/vk_engine_hooks.h"
 #include "WW3D2/dx8wrapper.h"
 #if defined(_WIN32)
 #include "WW3D2/Light.h"
@@ -1150,6 +1151,24 @@ void RTS3DScene::Customized_Render( RenderInfoClass &rinfo )
 	StDrawableDirtyStuffLocker lockDirtyStuff;
 #endif
 
+	// the native Vulkan renderer lights the scene around explosions and other light pulses in screen space
+	VkGfx_ClearDynamicLights();
+	{
+		RefRenderObjListIterator lightIt(&m_dynamicLightList);
+		for (lightIt.First(); !lightIt.Is_Done(); lightIt.Next())
+		{
+			W3DDynamicLight* pDyna = (W3DDynamicLight*)lightIt.Peek_Obj();
+			if (!pDyna->isEnabled())
+				continue;
+			Vector3 pos = pDyna->Get_Position();
+			Vector3 diffuse;
+			pDyna->Get_Diffuse(&diffuse);
+			const float color[3] = { diffuse.X, diffuse.Y, diffuse.Z };
+			const float where[3] = { pos.X, pos.Y, pos.Z };
+			VkGfx_AddDynamicLight(where, color, pDyna->Get_Attenuation_Range());
+		}
+	}
+
 	RenderObjClass *terrainObject=NULL,*robj;
 	m_translucentObjectsCount = 0;	//start of new frame so no translucent objects
 	m_occludedObjectsCount = 0;
@@ -1179,6 +1198,85 @@ void RTS3DScene::Customized_Render( RenderInfoClass &rinfo )
 			// we only want to call On_Frame_Update if we aren't drawing water, as otherwise
 			// we get 2 frame updates per frame, and it screws up the particle emitters.
 			it.Peek_Obj()->On_Frame_Update();
+		}
+	}
+
+	// Native Vulkan renderer with ray tracing (GENERALS_RT): objects just outside the view are drawn into the frame's
+	// acceleration structure only (not rasterised), so that a tall building off screen still shadows into the view and
+	// the occlusion at the screen edges sees what stands beyond them. An object qualifies when its bounding sphere grown
+	// by the occlusion reach, or the sphere moved along the sun's rays down to where the shadow of its top meets the
+	// ground, touches the view. At night the same pass draws the structures whose lamps reach into the view (a lamp off
+	// screen still lights the ground on screen).
+	// Done before the terrain: nothing else is queued in the mesh renderer yet, so the flush below draws only these objects.
+	if (m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE && !ShaderClass::Is_Backface_Culling_Inverted())
+	{
+		float sun[3] = { 0.0f, 0.0f, 1.0f }, aoReach = 0.0f, shadowReach = 0.0f, lampReach = 0.0f;
+		const Bool rtNearby = VkGfx_RtNearbyCasters(sun, &aoReach, &shadowReach);
+		const Bool lampsNearby = VkGfx_LampsNearby(&lampReach);
+		if (rtNearby || lampsNearby)
+		{
+			const float sunZ = sun[2] > 0.15f ? sun[2] : 0.15f;
+			// picked first (the camera is widened below, and its culling must be the real one here)
+			enum { MAX_PICKED = 512 };
+			RenderObjClass *picked[MAX_PICKED];
+			Int extra = 0, candidates = 0;
+			for (it.First(&RenderList); !it.Is_Done();)
+			{
+				robj = it.Peek_Obj();
+				it.Next();
+				if (robj->Class_ID() == RenderObjClass::CLASSID_TILEMAP || robj->Class_ID() == RenderObjClass::CLASSID_IMAGE3D)
+					continue;
+				if (robj->Is_Really_Visible() || robj->Is_Hidden() || robj->Is_Force_Visible() || !robj->Is_Not_Hidden_At_All())
+					continue;
+				const DrawableInfo *drawInfo = (const DrawableInfo *)robj->Get_User_Data();
+				Drawable *draw = drawInfo ? drawInfo->m_drawable : NULL;
+				if (!draw || draw->isDrawableEffectivelyHidden() || draw->getFullyObscuredByShroud() || draw->getEffectiveOpacity() < 1.0f)
+					continue;
+				const SphereClass &s = robj->Get_Bounding_Sphere();
+				if (!rinfo.Camera.Cull_Sphere(s))
+					continue;	// in the view but not drawn for another reason
+				++candidates;
+				Bool want = rtNearby && aoReach > 0.0f && !rinfo.Camera.Cull_Sphere(SphereClass(s.Center, s.Radius + aoReach));
+				if (!want && rtNearby)
+				{
+					Real reach = 2.0f * s.Radius / sunZ;
+					if (reach > shadowReach) reach = shadowReach;
+					const Real step = s.Radius > 5.0f ? s.Radius : 5.0f;
+					Int steps = 1 + (Int)(reach / step);
+					if (steps > 12) steps = 12;
+					for (Int k = 1; k <= steps && !want; ++k)
+					{
+						const Real t = reach * (Real)k / (Real)steps;
+						const Vector3 c(s.Center.X - sun[0] * t, s.Center.Y - sun[1] * t, s.Center.Z - sun[2] * t);
+						want = !rinfo.Camera.Cull_Sphere(SphereClass(c, s.Radius + 0.5f * reach / (Real)steps));
+					}
+				}
+				if (!want && lampsNearby && draw->isKindOf(KINDOF_STRUCTURE))
+					want = !rinfo.Camera.Cull_Sphere(SphereClass(s.Center, s.Radius + lampReach));
+				if (!want || extra >= MAX_PICKED)
+					continue;
+				robj->Add_Ref();
+				picked[extra++] = robj;
+			}
+			if (extra)
+			{
+				// Every mesh is culled against the camera's frustum once more (MeshClass::Render): for these draws the view plane is widened.
+				// Nothing is rasterised and the camera is not applied again, so the device keeps the real projection.
+				Vector2 vmin, vmax;
+				rinfo.Camera.Get_View_Plane(vmin, vmax);
+				const Real wide = 4.0f;
+				rinfo.Camera.Set_View_Plane(Vector2(vmin.X * wide, vmin.Y * wide), Vector2(vmax.X * wide, vmax.Y * wide));
+				VkGfx_RtCastersOnly(true);
+				for (Int i = 0; i < extra; ++i)
+				{
+					if (picked[i]->Peek_Scene())
+						renderOneObject(rinfo, picked[i], localPlayerIndex);
+					picked[i]->Release_Ref();
+				}
+				TheDX8MeshRenderer.Flush();
+				rinfo.Camera.Set_View_Plane(vmin, vmax);
+			}
+			VkGfx_RtCastersOnly(false, extra, candidates);
 		}
 	}
 

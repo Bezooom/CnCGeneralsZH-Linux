@@ -56,6 +56,7 @@
 #endif
 #include "WW3D2/mesh.h"
 #include "WW3D2/meshmdl.h"
+#include "WW3D2/vk_engine_hooks.h"
 #include "Lib/BaseType.h"
 #include "W3DDevice/GameClient/W3DGranny.h"
 #if defined(_WIN32)
@@ -111,7 +112,12 @@ void DoShadows(RenderInfoClass & rinfo, Bool stencilPass)
 			//This function gets called many times by the W3D renderer
 			//so we use this flag to make sure shadows rendered only once per frame.
 			if (TheW3DShadowManager->isShadowScene())
+			{
+				// the native Vulkan renderer draws its own shadow map: the stencil volumes of the game are not rasterised
+				VkGfx_SuppressSceneDraws(VkGfx_ShadowMapsActive());
 				TheW3DVolumetricShadowManager->renderShadows(projectionCount);
+				VkGfx_SuppressSceneDraws(false);
+			}
 	}
 	if (TheW3DShadowManager && stencilPass)	//reset so no more shadow processing this frame.
 		TheW3DShadowManager->queueShadows(FALSE);
