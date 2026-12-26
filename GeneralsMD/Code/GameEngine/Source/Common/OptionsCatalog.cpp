@@ -59,6 +59,8 @@ OPTION_BOOL_ACCESSORS( m_snapCameraRotateTo45 )
 OPTION_BOOL_ACCESSORS( m_zoomToCursor )
 OPTION_BOOL_ACCESSORS( m_formationDrag )
 OPTION_BOOL_ACCESSORS( m_showAllyCursors )
+OPTION_BOOL_ACCESSORS( m_showHudOverlay )
+OPTION_BOOL_ACCESSORS( m_useFpsLimit )
 OPTION_INT_ACCESSORS( m_bloomIntensity )
 OPTION_INT_ACCESSORS( m_bloomThreshold )
 OPTION_INT_ACCESSORS( m_menuTransitionSpeed )
@@ -199,10 +201,8 @@ const OptionDef TheOptionCatalog[] =
 {
 	// iniKey, widgetName, labelKey, kind, apply, lo, hi, get, set
 
-	// The camera and mouse habits below have no control in OptionsMenu.wnd any more.  They are
-	// not gone: an empty widgetName only makes the menu passes skip the row, so Options.ini still
-	// loads, clamps and saves each one and a player who wants the old behaviour can put the key
-	// back by hand.  The defaults in GlobalData are what everybody else gets.
+	// Rows with an empty widgetName still load and save through Options.ini but have no control
+	// in the options screen.  The camera constraints remain there for hand editing.
 
 	{ "UseCameraConstraints", "", "",
 		OPTION_BOOL, APPLY_LIVE, 0, 1,
@@ -215,11 +215,11 @@ const OptionDef TheOptionCatalog[] =
 	// Retail refuses to edge-scroll in a window because the cursor can legitimately sit on the
 	// border while you reach for something else; on a second monitor, or borderless, that is
 	// exactly the behaviour you want back.
-	{ "EdgeScrollInWindowedMode",	"", "",
+	{ "EdgeScrollInWindowedMode",	OPT_WND( "CheckEdgeScrollWindowed" ), "GUI:EdgeScrollWindowed",
 		OPTION_BOOL, APPLY_LIVE, 0, 1,
 		get_m_edgeScrollInWindowedMode, set_m_edgeScrollInWindowedMode },
 
-	{ "SnapCameraRotateTo45",			"", "",
+	{ "SnapCameraRotateTo45",			OPT_WND( "CheckSnapCamera45" ), "GUI:SnapCamera45",
 		OPTION_BOOL, APPLY_LIVE, 0, 1,
 		get_m_snapCameraRotateTo45, set_m_snapCameraRotateTo45 },
 
@@ -235,21 +235,21 @@ const OptionDef TheOptionCatalog[] =
 	// A right drag over the ground spreads the selection along the line drawn instead of sending
 	// everyone to one point.  On by default - the right button stopped scrolling, so the drag was
 	// free - and here for anyone who would rather a slipped click did nothing at all.
-	{ "FormationDrag",						"", "",
+	{ "FormationDrag",						OPT_WND( "CheckFormationDrag" ), "GUI:FormationDrag",
 		OPTION_BOOL, APPLY_LIVE, 0, 1,
 		get_m_formationDrag, set_m_formationDrag },
 
 	// In a network game, each ally's mouse is drawn on the map with their name over it and a patch
 	// of their colour under it.  Off and neither end of it happens: nothing is sent and nothing is
 	// drawn, so a player who does not want to be watched turns it off on their own machine.
-	{ "ShowAllyCursors",					"", "",
+	{ "ShowAllyCursors",					OPT_WND( "CheckShowAllyCursors" ), "GUI:ShowAllyCursors",
 		OPTION_BOOL, APPLY_LIVE, 0, 1,
 		get_m_showAllyCursors, set_m_showAllyCursors },
 
 	// Percent of the speed the menu slides and fades were authored at. 100 is what the artists
 	// drew; higher gets you through the shell faster, and nothing about a menu animation is worth
 	// waiting for on the four hundredth launch.
-	{ "MenuTransitionSpeed",			"", "",
+	{ "MenuTransitionSpeed",			OPT_WND( "SliderMenuTransitionSpeed" ), "GUI:MenuTransitionSpeed",
 		OPTION_INT, APPLY_LIVE, 25, 400,
 		get_m_menuTransitionSpeed, set_m_menuTransitionSpeed },
 
@@ -322,6 +322,12 @@ const OptionDef TheOptionCatalog[] =
 		OPTION_ENUM, APPLY_DEVICE_RESET, 0, OPTION_MSAA_LEVEL_COUNT - 1,
 		get_m_msaaLevel, set_m_msaaLevel },
 
+	// Cap the render loop to the simulation rate.  Off is uncapped; the Linux loop also uses
+	// this flag so -noFPSLimit and the options checkbox agree.
+	{ "FPSLimit",									OPT_WND( "CheckFpsLimit" ), "GUI:FpsLimit",
+		OPTION_BOOL, APPLY_LIVE, 0, 1,
+		get_m_useFpsLimit, set_m_useFpsLimit },
+
 	// Wait for the monitor.  Off is what the uncapped picture shipped as: D3D9 honours the
 	// presentation interval in a window, so leaving this on would pin a windowed game to the
 	// refresh the way fullscreen used to be pinned.  The device has to be reset; Accept does that.
@@ -341,6 +347,9 @@ const OptionDef TheOptionCatalog[] =
 	{ "PlayerColors",							OPT_WND( "ComboBoxPlayerColors" ), "GUI:PlayerColors",
 		OPTION_ENUM, APPLY_LIVE, 0, PLAYER_COLOR_SCHEME_COUNT - 1,
 		get_m_playerColorScheme, set_m_playerColorScheme },
+	{ "ShowHudOverlay",						OPT_WND( "CheckHudOverlay" ), "GUI:HudOverlay",
+		OPTION_BOOL, APPLY_LIVE, 0, 1,
+		get_m_showHudOverlay, set_m_showHudOverlay },
 
 	// Modern or Legacy.  Legacy is the mouse and the keys the game shipped with and switches off what
 	// this fork added to both.  Every click and key asks, so it changes the moment Accept is pressed,

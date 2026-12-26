@@ -1083,3 +1083,35 @@ END
 GUI:HudSuperweaponStrip
 "Superweapon timers"
 END
+
+GUI:FpsLimit
+"FPS Limit"
+END
+
+TOOLTIP:FpsLimit
+"Pace rendering to the simulation rate. Leave off for an uncapped frame rate."
+END
+
+GUI:FormationDrag
+"Formation Drag"
+END
+
+TOOLTIP:FormationDrag
+"Dragging the right mouse button over the ground spreads the selection along the line instead of sending everyone to one point."
+END
+
+GUI:ShowAllyCursors
+"Ally Cursors"
+END
+
+TOOLTIP:ShowAllyCursors
+"Draw each ally's cursor and name over the map in network games."
+END
+
+GUI:MenuTransitionSpeed
+"Menu Animation Speed"
+END
+
+TOOLTIP:MenuTransitionSpeed
+"How fast menu transitions fade and slide, in percent of the original speed."
+END

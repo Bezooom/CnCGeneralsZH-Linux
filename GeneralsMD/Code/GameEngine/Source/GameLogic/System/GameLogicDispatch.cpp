@@ -558,7 +558,6 @@ void GameLogic::logicMessageDispatcher( GameMessage *msg, void *userData )
 					maxFPS = TheGlobalData->m_framesPerSecondLimit;
 				DEBUG_LOG(("Setting max FPS limit to %d FPS\n", maxFPS));
 				TheGameEngine->setFramesPerSecondLimit(maxFPS);
-				TheWritableGlobalData->m_useFpsLimit = true;
 			}
 
 			// prepare for new game

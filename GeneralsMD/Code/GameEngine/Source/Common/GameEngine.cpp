@@ -2438,7 +2438,7 @@ void GameEngine::execute( void )
 				// GPU had nothing queued, which is most of the "slow machine" feel on a box that
 				// is otherwise idle. Pace to the configured frame rate, the way the loop did
 				// before it was made uncapped.
-				if (m_maxFPS > 0 && thisFrameMS >= 0.0f) {
+				if (TheGlobalData->m_useFpsLimit && m_maxFPS > 0 && thisFrameMS >= 0.0f) {
 					const Real frameBudgetMS = 1000.0f / (Real)m_maxFPS;
 					if (thisFrameMS < frameBudgetMS) {
 						usleep((useconds_t)((frameBudgetMS - thisFrameMS) * 1000.0f));

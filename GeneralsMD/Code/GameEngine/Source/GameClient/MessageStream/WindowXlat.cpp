@@ -51,10 +51,12 @@
 // USER INCLUDES //////////////////////////////////////////////////////////////
 #include "Common/MessageStream.h"
 #include "Common/Radar.h"
+#include "GameClient/Gadget.h"
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/WindowXlat.h"
 #include "GameClient/Shell.h"
 #include "GameClient/Display.h"
+#include "GameLogic/GameLogic.h"
 
 #ifdef _INTERNAL
 // for occasional debugging...
@@ -348,8 +350,25 @@ GameMessageDisposition WindowTranslator::translateGameMessage(const GameMessage 
 			UnsignedByte key		= msg->getArgument( 0 )->integer;
 			UnsignedByte state	= msg->getArgument( 1 )->integer;
 
+			// A focused push button turns the arrow keys into tab navigation before the
+			// camera translator sees them.  In active gameplay only text/list/slider
+			// widgets should consume arrows; otherwise they always pan the map.
+			Bool routeToWindow = TRUE;
+			if( TheWindowManager && TheGameLogic
+					&& TheGameLogic->isInGame() && !TheGameLogic->isInShellGame()
+					&& !(TheShell && TheShell->isShellActive())
+					&& (key == KEY_UP || key == KEY_DOWN || key == KEY_LEFT || key == KEY_RIGHT) )
+			{
+				GameWindow *focus = TheWindowManager->winGetFocus();
+				const UnsignedInt focusStyle = focus ? focus->winGetStyle() : 0;
+				const UnsignedInt arrowWidgets = GWS_ENTRY_FIELD | GWS_COMBO_BOX
+																				| GWS_SCROLL_LISTBOX | GWS_HORZ_SLIDER | GWS_VERT_SLIDER;
+				if( focus == NULL || !(focusStyle & arrowWidgets) )
+					routeToWindow = FALSE;
+			}
+
 			// process event through window system
-			if( TheWindowManager )
+			if( TheWindowManager && routeToWindow )
 				returnCode = TheWindowManager->winProcessKey( key, state );
 
 

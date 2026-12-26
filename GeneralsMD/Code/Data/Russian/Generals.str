@@ -26072,7 +26072,7 @@ GUI:OptionsTabControls
 END
 
 GUI:OptionsTabGameplay
-"Игровой процесс"
+"Игра"
 END
 
 GUI:OptionsTabNetwork
@@ -26717,4 +26717,36 @@ END
 
 GUI:HudSuperweaponStrip
 "Таймеры супероружия"
+END
+
+GUI:FpsLimit
+"Ограничение FPS"
+END
+
+TOOLTIP:FpsLimit
+"Ограничивать отрисовку частотой симуляции. Выключите для неограниченного FPS."
+END
+
+GUI:FormationDrag
+"Перетаскивание строем"
+END
+
+TOOLTIP:FormationDrag
+"Перетаскивание правой кнопкой по земле выстраивает выделенных юнитов вдоль линии, а не отправляет всех в одну точку."
+END
+
+GUI:ShowAllyCursors
+"Курсоры союзников"
+END
+
+TOOLTIP:ShowAllyCursors
+"Показывать на карте курсор и имя каждого союзника в сетевой игре."
+END
+
+GUI:MenuTransitionSpeed
+"Скорость анимации меню"
+END
+
+TOOLTIP:MenuTransitionSpeed
+"Скорость затухания и сдвига меню в процентах от исходной."
 END

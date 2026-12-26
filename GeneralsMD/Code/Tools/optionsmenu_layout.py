@@ -129,6 +129,7 @@ NEW_CONTROLS = [
     (LABEL,  "LabelWindowMode",        "GUI:WindowMode"),
     (COMBO,  "ComboBoxWindowMode",     None),
     (CHECK,  "CheckVSync",             "GUI:VSync"),
+    (CHECK,  "CheckFpsLimit",          "GUI:FpsLimit"),
     (LABEL,  "LabelMSAA",              "GUI:MSAA"),
     (COMBO,  "ComboBoxMSAA",           None),
     (LABEL,  "LabelBloom",             "GUI:Bloom"),
@@ -147,6 +148,13 @@ NEW_CONTROLS = [
     (COMBO,  "ComboBoxLanguage",       None),
     (CHECK,  "CheckOrderLines",        "GUI:OrderLines"),
     (CHECK,  "CheckZoomToCursor",      "GUI:ZoomToCursor"),
+    (CHECK,  "CheckEdgeScrollWindowed","GUI:EdgeScrollWindowed"),
+    (CHECK,  "CheckSnapCamera45",      "GUI:SnapCamera45"),
+    (CHECK,  "CheckFormationDrag",     "GUI:FormationDrag"),
+    (CHECK,  "CheckShowAllyCursors",   "GUI:ShowAllyCursors"),
+    (CHECK,  "CheckHudOverlay",        "GUI:HudOverlay"),
+    (LABEL,  "LabelMenuTransitionSpeed", "GUI:MenuTransitionSpeed"),
+    (SLIDER, "SliderMenuTransitionSpeed", None),
     (CHECK,  "CheckTreeSway",          "GUI:TreeSway"),
     (CHECK,  "CheckRayTracing",        "GUI:RayTracing"),
     (CHECK,  "CheckAmbientOcclusion",  "GUI:AmbientOcclusion"),
@@ -171,10 +179,11 @@ NEW_CONTROLS = [
 READOUTS = [
     "ValueGamma", "ValueTextureResolution", "ValueParticleCap", "ValueAnisotropy",
     "ValueMusicVolume", "ValueSFXVolume", "ValueVoiceVolume", "ValueScrollSpeed",
+    "ValueMenuTransitionSpeed",
 ]
 
 # a cloned slider keeps its template's range unless it is given one
-SLIDER_RANGES = [("SliderAnisotropy", 0, 16)]
+SLIDER_RANGES = [("SliderAnisotropy", 0, 16), ("SliderMenuTransitionSpeed", 25, 400)]
 
 # EA's captions that do not fit the page: two popup headings written in capitals, and a check box
 # caption that ran 20 pixels past the panel's right edge once it stood in a 268 pixel column.
@@ -201,14 +210,14 @@ READOUT_LEFT, READOUT_WIDTH = 144, 80
 # sits a few pixels below its slider's bar - the bar is drawn in the top of the slider's rectangle -
 # and lifting it would push its rectangle into the label above, which the overlap check refuses.
 TEXT_NUDGE = 6
-GROUP_HEADING_COLOR = ("ENABLED:  186 255 12 255, ENABLEDBORDER:  0 2 0 255, "
-                       "DISABLED: 186 255 12 255, DISABLEDBORDER: 0 2 0 255, "
-                       "HILITE:   186 255 12 255, HILITEBORDER:   0 2 0 255")
+GROUP_HEADING_COLOR = ("ENABLED:  126 211 255 255, ENABLEDBORDER:  0 20 32 255, "
+                       "DISABLED: 126 211 255 255, DISABLEDBORDER: 0 20 32 255, "
+                       "HILITE:   126 211 255 255, HILITEBORDER:   0 20 32 255")
 # The open tab is the disabled button, and EA drew its caption 62,64,92 on the dark panel - about
-# 2:1, and it read as a tab that could not be pressed.  It takes the heading green; the others stay white.
+# 2:1, and it read as a tab that could not be pressed.  It takes the heading accent; the others stay white.
 TAB_CAPTION_COLOR = ("ENABLED:  255 255 255 255, ENABLEDBORDER:  0 0 0 255, "
-                     "DISABLED: 186 255 12 255, DISABLEDBORDER: 0 2 0 255, "
-                     "HILITE:   186 255 12 255, HILITEBORDER:   0 2 0 255")
+                     "DISABLED: 126 211 255 255, DISABLEDBORDER: 0 20 32 255, "
+                     "HILITE:   126 211 255 255, HILITEBORDER:   0 20 32 255")
 
 
 def setting(label, control, readout=None):
@@ -220,7 +229,8 @@ GROUP_LAYOUT = [
     ("PageDisplay",  0, "GUI:OptionsGroupScreen", [
         setting("ResolutionLabel", "ComboBoxResolution"),
         setting("LabelWindowMode", "ComboBoxWindowMode"),
-        ("check", "CheckVSync")]),
+        ("check", "CheckVSync"),
+        ("check", "CheckFpsLimit")]),
     ("PageDisplay",  1, "GUI:OptionsGroupPicture", [
         setting("GammaLabel", "SliderGamma", "ValueGamma")]),
 
@@ -263,20 +273,26 @@ GROUP_LAYOUT = [
 
     ("PageControls", 0, "GUI:OptionsGroupScrolling", [
         setting("ScrollSpeedLabel", "SliderScrollSpeed", "ValueScrollSpeed"),
-        ("check", "CheckZoomToCursor")]),
+        ("check", "CheckZoomToCursor"),
+        ("check", "CheckEdgeScrollWindowed"),
+        ("check", "CheckSnapCamera45")]),
     ("PageControls", 1, "GUI:OptionsGroupOrders", [
         ("check", "Retaliation"),
-        ("check", "CheckDoubleClickAttackMove")]),
+        ("check", "CheckDoubleClickAttackMove"),
+        ("check", "CheckFormationDrag")]),
     ("PageControls", 2, "GUI:OptionsGroupInput", [
         setting("LabelInputScheme", "ComboBoxInputScheme"),
-        ("check", "CheckWasdCamera")]),
+        ("check", "CheckWasdCamera"),
+        ("check", "CheckShowAllyCursors")]),
 
     ("PageGameplay", 0, "GUI:OptionsGroupBattlefield", [
         setting("LabelHealthBars", "ComboBoxHealthBars"),
         setting("LabelPlayerColors", "ComboBoxPlayerColors"),
-        ("check", "CheckOrderLines")]),
+        ("check", "CheckOrderLines"),
+        ("check", "CheckHudOverlay")]),
     ("PageGameplay", 1, "GUI:OptionsGroupLanguage", [
-        setting("LabelLanguage", "ComboBoxLanguage")]),
+        setting("LabelLanguage", "ComboBoxLanguage"),
+        setting("LabelMenuTransitionSpeed", "SliderMenuTransitionSpeed", "ValueMenuTransitionSpeed")]),
 
     ("PageNetwork",  0, "GUI:OptionsGroupAddresses", [
         setting("StaticTextOnlineIpAddresses", "ComboBoxOnlineIP"),
@@ -529,6 +545,14 @@ def build(layout):
         old.children.append(make_tab(templates["ButtonDefaults"], tab_name, text, index))
     for page_name, _tab, _text in TABS:
         old.children.append(pages[page_name])
+
+    # A dark backdrop over the whole shell.  The shipped colour was 50% black, so the main menu
+    # stayed legible behind the settings panel and its buttons showed through the labels.
+    root_draw = layout.root.prop("ENABLEDDRAWDATA")
+    if root_draw and "COLOR: 2 2 2 126" in root_draw:
+        root_draw = root_draw.split("=", 1)[1].strip().rstrip(";")
+        layout.root.set_prop("ENABLEDDRAWDATA",
+                             root_draw.replace("COLOR: 2 2 2 126", "COLOR: 8 12 18 250", 1))
 
     return layout
 

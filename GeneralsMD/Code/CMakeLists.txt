@@ -1044,6 +1044,16 @@ target_link_libraries(generals PRIVATE gameenginedevice
   $<$<BOOL:${MSVC}>:winmm dsound wsock32 ole32 oleaut32 uuid>
   $<$<NOT:$<BOOL:${MSVC}>>:${DEBUG_SYSTEM_LIBS}>)
 endif()
+# The art masters only exist in some checkouts; a missing directory used to abort
+# the whole POST_BUILD before the window layouts were copied.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Data/Art/Textures")
+  set(COPY_ART_TEXTURES COMMAND "${CMAKE_COMMAND}" -E copy_directory
+          "${CMAKE_CURRENT_SOURCE_DIR}/Data/Art/Textures"
+          "${CMAKE_CURRENT_SOURCE_DIR}/../Run/Art/Textures")
+else()
+  set(COPY_ART_TEXTURES COMMAND "${CMAKE_COMMAND}" -E echo "Data/Art/Textures absent; keeping Run/Art/Textures")
+endif()
+
 # The game reads its data relative to the working directory, so it has to sit
 # beside Run/'s .big files to find anything (Phase 5).
 add_custom_command(TARGET generals POST_BUILD
@@ -1092,9 +1102,7 @@ add_custom_command(TARGET generals POST_BUILD
           "${CMAKE_CURRENT_SOURCE_DIR}/../Run/"
   # The three command bar plates per side.  A loose texture beats every .big, so
   # these land in Run/Art/Textures where the W3D file system looks first.
-  COMMAND "${CMAKE_COMMAND}" -E copy_directory
-          "${CMAKE_CURRENT_SOURCE_DIR}/Data/Art/Textures"
-          "${CMAKE_CURRENT_SOURCE_DIR}/../Run/Art/Textures"
+  ${COPY_ART_TEXTURES}
   # The fork's window layouts, generated from the shipped ones by Tools/*.py and
   # tracked here.  They live outside Data/ in the archive (Window/Menus/...), and
   # a loose file wins over WindowZH.big.  Layouts are not in the multiplayer INI
