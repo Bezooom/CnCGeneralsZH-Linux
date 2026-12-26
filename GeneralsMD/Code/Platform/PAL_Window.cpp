@@ -405,9 +405,16 @@ bool Platform_FitWindowedResolution(int *width, int *height)
 
     // The frame around the client area (caption, borders) is extra space the window needs.
     unsigned long frame[4] = { 0, 0, 0, 0 };
-    if (GetCardinalProperty(display, window, "_NET_FRAME_EXTENTS", frame, 4) == 4)
+    bool haveFrame = (GetCardinalProperty(display, window, "_NET_FRAME_EXTENTS", frame, 4) == 4);
+    if (haveFrame && frame[0] + frame[1] + frame[2] + frame[3] == 0)
+        haveFrame = false;
+    if (!haveFrame)
     {
+        // A fullscreen or never decorated window has no frame extents yet; the window manager
+        // adds the caption once it is made windowed. Reserve room for a typical caption and
+        // borders instead of assuming none, or the caption pushes the bottom off the work area.
         // left, right, top, bottom
+        frame[0] = 4; frame[1] = 4; frame[2] = 48; frame[3] = 4;
     }
     const int maxW = workW - (int)(frame[0] + frame[1]);
     const int maxH = workH - (int)(frame[2] + frame[3]);
