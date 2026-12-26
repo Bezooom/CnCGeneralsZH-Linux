@@ -762,6 +762,9 @@ void MilesAudioManager::playAudioEvent( AudioEventRTS *event, Bool requestStop )
 			audio->m_type = PAT_Stream;
 
 			if (stream) {
+				if (info->m_soundType == AT_Music) {
+					DEBUG_LOG(("MILES: music stream started '%s'\n", fileToPlay.str()));
+				}
 				if ((info->m_soundType == AT_Streaming) && event->getUninterruptable()) {
 					setDisallowSpeech(TRUE);
 	 			}
@@ -772,6 +775,8 @@ void MilesAudioManager::playAudioEvent( AudioEventRTS *event, Bool requestStop )
 					m_playingStreams.push_back(audio);
 				}
 				audio = NULL;
+			} else {
+				DEBUG_LOG(("MILES: could not open stream '%s'\n", fileToPlay.str()));
 			}
 			break;
 		}

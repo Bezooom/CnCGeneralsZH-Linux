@@ -792,6 +792,14 @@ void pumpStream(StreamSlot &st)
 
 /* ---- sample image from memory (shared by samples and quick API) ---------------------- */
 
+static bool looksLikeMp3(const uint8_t *data, size_t size)
+{
+    if (mp3dec_detect_buf(data, size))
+        return true;
+    /* Music tracks shipped with an ID3v2 header, which mp3dec_detect_buf does not skip. */
+    return size >= 3 && memcmp(data, "ID3", 3) == 0;
+}
+
 bool setSampleImage(SampleSlot &s, const uint8_t *image, size_t size)
 {
     AILSOUNDINFO info;
@@ -814,7 +822,7 @@ bool setSampleImage(SampleSlot &s, const uint8_t *image, size_t size)
                              info.data_ptr, info.data_len);
     }
 
-    if (!mp3dec_detect_buf(image, size < 65536 ? size : 65536))
+    if (!looksLikeMp3(image, size < 65536 ? size : 65536))
         return false;
     mp3dec_t dec;
     mp3dec_init(&dec);
@@ -1556,7 +1564,7 @@ HSTREAM AILCALL AIL_open_stream(HDIGDRIVER dig, const char *filename, S32 stream
 
     if (got >= 12 && memcmp(peek.data(), "RIFF", 4) == 0 && memcmp(peek.data() + 8, "WAVE", 4) == 0)
         st.kind = 1;
-    else if (mp3dec_detect_buf(peek.data(), peek.size()))
+    else if (looksLikeMp3(peek.data(), peek.size()))
         st.kind = 2;
 
     if (st.kind == 1)
