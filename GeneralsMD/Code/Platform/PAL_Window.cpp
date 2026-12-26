@@ -356,3 +356,65 @@ void Platform_SetGameResolution(int width, int height)
     if (width > 0) s_info.gameWidth = width;
     if (height > 0) s_info.gameHeight = height;
 }
+
+static int GetCardinalProperty(Display *display, Window w, const char *name, unsigned long *out, int maxItems)
+{
+    Atom atom = XInternAtom(display, name, True);
+    if (atom == 0) return 0;
+    Atom actualType = 0;
+    int actualFormat = 0;
+    unsigned long nitems = 0, bytesAfter = 0;
+    unsigned char *data = nullptr;
+    if (XGetWindowProperty(display, w, atom, 0, maxItems, False, XA_CARDINAL,
+                           &actualType, &actualFormat, &nitems, &bytesAfter, &data) != Success)
+        return 0;
+    int n = 0;
+    if (data && actualFormat == 32)
+    {
+        n = (int)nitems;
+        if (n > maxItems) n = maxItems;
+        for (int i = 0; i < n; ++i) out[i] = (unsigned long)((long *)data)[i];
+    }
+    if (data) XFree(data);
+    return n;
+}
+
+bool Platform_FitWindowedResolution(int *width, int *height)
+{
+    if (!width || !height || *width <= 0 || *height <= 0) return false;
+    if (!s_info.x11Display || !s_info.x11Window) return false;
+    Display *display = (Display *)s_info.x11Display;
+    Window window = (Window)s_info.x11Window;
+    int screen = DefaultScreen(display);
+    Window root = RootWindow(display, screen);
+
+    int workW = DisplayWidth(display, screen), workH = DisplayHeight(display, screen);
+    unsigned long workArea[64];
+    int waCount = GetCardinalProperty(display, root, "_NET_WORKAREA", workArea, 64);
+    if (waCount >= 4)
+    {
+        unsigned long desktop[1] = { 0 };
+        int cur = (GetCardinalProperty(display, root, "_NET_CURRENT_DESKTOP", desktop, 1) == 1) ? (int)desktop[0] : 0;
+        int off = (cur >= 0 && (cur + 1) * 4 <= waCount) ? cur * 4 : 0;
+        if (workArea[off + 2] > 0 && workArea[off + 3] > 0)
+        {
+            workW = (int)workArea[off + 2];
+            workH = (int)workArea[off + 3];
+        }
+    }
+
+    // The frame around the client area (caption, borders) is extra space the window needs.
+    unsigned long frame[4] = { 0, 0, 0, 0 };
+    if (GetCardinalProperty(display, window, "_NET_FRAME_EXTENTS", frame, 4) == 4)
+    {
+        // left, right, top, bottom
+    }
+    const int maxW = workW - (int)(frame[0] + frame[1]);
+    const int maxH = workH - (int)(frame[2] + frame[3]);
+    if (maxW <= 0 || maxH <= 0) return false;
+
+    bool changed = false;
+    if (*width > maxW) { *width = maxW; changed = true; }
+    if (*height > maxH) { *height = maxH; changed = true; }
+    return changed;
+}

@@ -841,7 +841,8 @@ static void applyWindowFrame( Int mode )
 		return;
 
 	ApplicationIsBorderless = ( mode == WINDOW_MODE_BORDERLESS );
-	Platform_SetFullscreen( mode == WINDOW_MODE_FULLSCREEN );
+	// Both fullscreen and borderless cover the display without a frame on X11; windowed keeps its caption.
+	Platform_SetFullscreen( mode != WINDOW_MODE_WINDOWED );
 #else
 	(void)mode;
 #endif
@@ -907,6 +908,27 @@ static void pushDirect3D11PostChain( void )
 	}
 }
 
+//=============================================================================
+/** Fit a decorated windowed resolution into the desktop work area; TRUE when it had to shrink. */
+//=============================================================================
+Bool W3DDisplay::fitWindowedResolution( Int *xres, Int *yres )
+{
+#ifdef PLATFORM_LINUX
+	if( TheGlobalData && TheGlobalData->m_headless )
+		return FALSE;
+	Int fitW = *xres, fitH = *yres;
+	if( !Platform_FitWindowedResolution( &fitW, &fitH ) )
+		return FALSE;
+	*xres = fitW;
+	*yres = fitH;
+	return TRUE;
+#else
+	(void)xres;
+	(void)yres;
+	return FALSE;
+#endif
+}
+
 /** Set resolution of display */
 //=============================================================================
 Bool W3DDisplay::setDisplayMode( UnsignedInt xres, UnsignedInt yres, UnsignedInt bitdepth, Bool windowed )
@@ -936,6 +958,15 @@ Bool W3DDisplay::setDisplayMode( UnsignedInt xres, UnsignedInt yres, UnsignedInt
 									 ? ( ( TheGlobalData && TheGlobalData->m_windowMode == WINDOW_MODE_BORDERLESS )
 											 ? WINDOW_MODE_BORDERLESS : WINDOW_MODE_WINDOWED )
 									 : WINDOW_MODE_FULLSCREEN;
+	if( mode == WINDOW_MODE_WINDOWED )
+	{
+		Int fitW = (Int)xres, fitH = (Int)yres;
+		if( fitWindowedResolution( &fitW, &fitH ) )
+		{
+			xres = (UnsignedInt)fitW;
+			yres = (UnsignedInt)fitH;
+		}
+	}
 
 	//
 	// Windowed against fullscreen is a different device rather than a resize, and
@@ -998,6 +1029,9 @@ Bool W3DDisplay::setDisplayMode( UnsignedInt xres, UnsignedInt yres, UnsignedInt
 
 	if (WW3D_ERROR_OK == WW3D::Set_Device_Resolution(xres,yres,bitdepth,windowed,true))
 	{
+		// DX8Wrapper only resizes through SetWindowPos (a no-op in the Linux Win32 shim), so the
+		// X window has to be resized here too or it stays at the old size and clips the picture.
+		sizeWindowToClient(mode, xres, yres);
 		Render2DClass::Set_Screen_Resolution(RectClass(0, 0, xres, yres));
 		Display::setDisplayMode(xres, yres, bitdepth, windowed);
 		return TRUE;
@@ -1085,6 +1119,12 @@ void W3DDisplay::init( void )
 		return;
 
 	}  // end if
+#ifdef PLATFORM_LINUX
+	// WinMain picked the window style from the early command line and Options.ini; make the X
+	// window's frame and fullscreen state match the mode the engine ended up with.
+	if( TheGlobalData && !TheGlobalData->m_headless )
+		applyWindowFrame( TheGlobalData->m_windowMode );
+#endif
 	// Override the W3D File system
 	TheW3DFileSystem = NEW W3DFileSystem;
 
@@ -1171,6 +1211,21 @@ void W3DDisplay::init( void )
 	WW3D::Set_Screen_UV_Bias( TRUE );
 	WW3D::Set_Texture_Bitdepth(32);
 			
+	// A decorated window cannot be larger than the desktop work area: the window manager shrinks
+	// it to fit, and if the display kept the requested size the back buffer would be drawn into a
+	// smaller window, cutting off the right and bottom of the picture.
+	if( TheGlobalData && TheGlobalData->m_windowMode == WINDOW_MODE_WINDOWED )
+	{
+		Int fitW = TheGlobalData->m_xResolution, fitH = TheGlobalData->m_yResolution;
+		if( fitWindowedResolution( &fitW, &fitH ) )
+		{
+			DEBUG_LOG(( "W3DDisplay::init - %dx%d windowed does not fit the desktop; using %dx%d\n",
+									TheGlobalData->m_xResolution, TheGlobalData->m_yResolution, fitW, fitH ));
+			TheWritableGlobalData->m_xResolution = fitW;
+			TheWritableGlobalData->m_yResolution = fitH;
+		}
+	}
+
 	setWindowed( TheGlobalData->m_windowed );
 
 	// create a 2D renderer helper

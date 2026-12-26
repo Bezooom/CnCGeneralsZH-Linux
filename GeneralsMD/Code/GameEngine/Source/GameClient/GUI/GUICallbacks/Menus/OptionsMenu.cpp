@@ -1333,6 +1333,12 @@ static void saveOptions( void )
 			&& index >= 0 && index < TheDisplay->getDisplayModeCount() )
 		TheDisplay->getDisplayModeDescription( index, &xres, &yres, &bitDepth );
 
+	// What the player picked goes to the preferences file; what a decorated window can actually
+	// hold is the work area, so the effective resolution may be smaller than the choice.
+	const Int requestedXRes = xres, requestedYRes = yres;
+	if( TheGlobalData->m_windowMode == WINDOW_MODE_WINDOWED )
+		TheDisplay->fitWindowedResolution( &xres, &yres );
+
 	//
 	// Not the windowed flag: borderless and windowed are both windowed devices, and a switch between
 	// those two is a change of frame with the same flag on both sides of it.
@@ -1352,7 +1358,7 @@ static void saveOptions( void )
 			TheMouse->mouseNotifyResolutionChange();
 
 			AsciiString prefString;
-			prefString.format("%d %d", xres, yres );
+			prefString.format("%d %d", requestedXRes, requestedYRes );
 			(*pref)["Resolution"] = prefString;
 
 			//

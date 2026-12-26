@@ -826,6 +826,10 @@ static Bool initializeAppWindows( HINSTANCE hInstance, Int nCmdShow, Bool runWin
 
 #ifdef PLATFORM_LINUX
   Platform_CreateWindow("Command and Conquer Generals", rect.right - rect.left, rect.bottom - rect.top, runWindowed);
+  // X11 has no borderless hint of its own: a borderless window is a window in the WM's fullscreen
+  // state, which the compositor sizes to the whole display without a frame.
+  if (ApplicationIsBorderless && !ApplicationIsHeadless)
+    Platform_SetFullscreen(true);
   HWND hWnd = ApplicationHWnd;
 #else
   HWND hWnd = CreateWindow( TEXT("Game Window"),
