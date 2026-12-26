@@ -27,6 +27,7 @@
 - [🗺️ Open Source Ecosystem](#-open-source-ecosystem)
 - [📦 Distribution Model (OpenRA Style)](#-distribution-model-openra-style)
 - [🔬 Engineering Field Notes: RTX 3090 Benchmarks](#-engineering-field-notes-rtx-3090-benchmarks)
+- [✅ Current Progress](#-current-progress)
 - [🚀 How to Run on Linux](#-how-to-run-on-linux)
 - [🤝 Upstream Collaboration](#-upstream-collaboration)
 - [🙏 Based on / Credits](#-based-on--credits)
@@ -95,9 +96,11 @@ When running an X11 client under a Wayland desktop session via XWayland, frames 
 | CPU draw submission | 13–52 ms | **8.6 ms** | 2–6× faster |
 | In-game HUD render rate | 7–13 FPS | **20 FPS** (11.1 ms frame) | Smooth response |
 
-**Takeaway**: In a Wayland session, measured presentation latency hovered at 40–62 ms, while in a pure X11 session it dropped to 0.05 ms (most likely due to XWayland compositor handoff queues). For peak performance on Xlib windows, running in an X11 session («GNOME on Xorg») is strongly recommended.
+**Takeaway**: In a Wayland session, measured presentation latency hovered at 40–62 ms, while in a pure X11 session it dropped to 0.05 ms (most likely due to XWayland compositor handoff queues). For the XWayland path, running in an X11 session («GNOME on Xorg») avoids the extra handoff; a native Wayland backend is available (see the update note below).
 
 ---
+
+> **Update:** the fork now includes a native Wayland backend (`xdg-shell` window plus a Wayland Vulkan surface, commit `92ebc104`). The measurements below describe the XWayland path; after the FPS limiter fix, native Wayland reached 39-46+ FPS in the test window.
 
 ### 2. Terrain Tile Frustum Culling (`Cull_Box`)
 
@@ -175,6 +178,9 @@ Observations and optimizations are documented and offered to the canonical Refor
 - **Electronic Arts** — *Command & Conquer: Generals* and *Zero Hour* source code, released in 2025 under GPL v3 with EA additional terms: [electronicarts/CnC_Generals_Zero_Hour](https://github.com/electronicarts/CnC_Generals_Zero_Hour).
 - **Olcay Seygan** — [CnCGeneralsZH-Reforged](https://github.com/olcayseygan/CnCGeneralsZH-Reforged) (64-bit, Vulkan / Metal / D3D11, SDL3). This repository is based on that tree and keeps its commit history; most of the engine code is his and the community's work.
 - **TheSuperHackers** — [GeneralsGameCode](https://github.com/TheSuperHackers/GeneralsGameCode), codebase modernization.
+- **asafb2k and [zero-hour-remake](https://github.com/asafb2k/zero-hour-remake)** - graphics, models, effects, PBR textures and the Vulkan backend (details in the "Graphics and Audio Credits" section).
+- **TheSuperHackers** - [GeneralsRussianLoca](https://github.com/TheSuperHackers/GeneralsRussianLoca), the base for the Russian localization and voice-over.
+- **ACE Music Flash; Qwen3-TTS and Qwen-Image 2.1** - generated music, Russian voice lines and the loading-screen background.
 - My part (Bezooom): Linux build and testing on Ubuntu 24.04, X11 / Wayland measurements, renderer notes, documentation and upstream proposals (listed above).
 
 ---
@@ -203,6 +209,26 @@ Detailed guidelines: [CONTRIBUTING.md](CONTRIBUTING.md).
 - All code in this repository is under **GPL v3 with EA additional terms** — see [LICENSE.md](LICENSE.md). This includes my changes.
 - Game assets (`.big` archives, textures, audio, maps) are not included and remain the property of Electronic Arts.
 - Research project, not affiliated with Electronic Arts. Command & Conquer and Generals are trademarks of Electronic Arts Inc.
+
+## ✅ Current Progress
+
+Short fork status; the detailed list with commits, checks and known limits is in [docs/PROGRESS.md](docs/PROGRESS.md) (Russian).
+
+- **Platform:** native Vulkan backend from [zero-hour-remake](https://github.com/asafb2k/zero-hour-remake), native Wayland window (`xdg-shell`) and Wayland Vulkan surface; X11 remains the fallback. The forced 30 FPS cap is gone and `FPSLimit` is an option.
+- **Remake graphics:** ported effects, model states, HLOD/LOD, landing gear, tank tracks and half-track belts; death and rubble states keep the original models and animations instead of being replaced by an intact remake model.
+- **Russian language:** a complete `Generals.str` with 6685 keys and no 3-byte characters; Russian speech and sounds from the community pack, 44 missing lines voiced with Qwen3-TTS; four ACE Music Flash tracks; MP3 streams with ID3 tags fixed.
+- **Options and HUD:** the options menu is rebuilt as 7 Russian tabs on an opaque dark background; restored edge scroll in windowed mode, 45-degree camera snap, formation drag, ally cursors, menu transition speed, HUD counter and FPS limit. The HUD draws a compact time / `Hz` / `FPS` line with a localized unit cap.
+- **Input and tooltips:** fixed tofu squares in map tooltips (glibc wide-format path) and camera arrow keys (DIK codes shadowed by `<linux/input-event-codes.h>`).
+- **Loading screen:** a new dark tactical world-map background generated with Qwen-Image 2.1 replaces the old blue grid panels; the faction logo, roster, minimap and progress widgets stay in place.
+- **Checks:** `ctest --test-dir GeneralsMD/build-linux -j8` - 35/35 at the last code check; the build and loading screen were verified in game.
+- **Not done yet:** full HUD/command-bar art redesign, custom font replacement (still Liberation Sans), menu button/panel atlas, campaign loading, victory and defeat screens.
+
+## Graphics and Audio Credits
+
+- **asafb2k and [zero-hour-remake](https://github.com/asafb2k/zero-hour-remake)** - thank you for the graphics, models, effects, PBR textures and Vulkan backend. The `v0.1.0` `Remake*.big` archives are loaded as a separate mod and are not part of this repository; the Vulkan backend and parts of the code were ported into the Linux layer (`860327d1`, `c60e3af6`, `39318290`, `3e8787f0`, `fab5f12f`). The project is distributed under GPL v3 with EA additional terms.
+- **TheSuperHackers** - [GeneralsRussianLoca](https://github.com/TheSuperHackers/GeneralsRussianLoca) is the base for the Russian localization and voice-over.
+- **ACE Music Flash** - four generated tracks for menu, USA, China and GLA.
+- **Qwen3-TTS VoiceDesign and Qwen-Image 2.1 (ComfyUI)** - missing Russian voice lines and the new loading-screen background.
 
 ## 🧱 Built With
 

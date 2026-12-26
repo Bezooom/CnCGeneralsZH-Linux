@@ -5,7 +5,8 @@ This fork builds and runs Command & Conquer: Generals Zero Hour on Linux. The ga
 calls are decoded into one canonical vertex format and replayed through Vulkan, and PAL supplies
 the files, timing, registry, input and window the engine expects from Windows.
 
-The work is tracked in [`PORT_TO_LINUX_PLAN.md`](../PORT_TO_LINUX_PLAN.md).
+The work is tracked in [`PORT_TO_LINUX_PLAN.md`](../PORT_TO_LINUX_PLAN.md). Current fork
+progress, remake credits and verification notes are in [`PROGRESS.md`](PROGRESS.md).
 
 ## Requirements
 
@@ -13,7 +14,8 @@ The work is tracked in [`PORT_TO_LINUX_PLAN.md`](../PORT_TO_LINUX_PLAN.md).
 - CMake 3.20+ and Ninja
 - Vulkan loader and headers, with a working Vulkan 1.1 device
 - OpenAL, libav (for audio and video)
-- SDL2 is not used; the window is a plain Xlib client
+- Wayland client libraries (`wayland-client`, `wayland-cursor`, `xkbcommon`) and Xlib (`libx11`)
+- SDL2 is not used
 
 ## Build and test
 
@@ -29,10 +31,13 @@ game's `*.big` files where the Windows instructions say.
 
 ## Running
 
-Run it from an X11 session. The window is an Xlib client, so under a Wayland session it goes
-through XWayland. In the same match the present call measured about 40-60 ms there against 0.05 ms
-in an X11 session; the XWayland path is the likely cost, and a native Wayland backend is the
-planned fix.
+The window has a native Wayland path (`xdg-shell` plus a Wayland Vulkan surface) and an X11 path.
+The default is Wayland when `WAYLAND_DISPLAY` and `XDG_RUNTIME_DIR` are both set; otherwise X11 is
+used. Set `GENERALS_WINDOW=wayland` or `GENERALS_WINDOW=x11` before launch to override.
+
+Under a Wayland session, the old XWayland path measured about 40-60 ms in `vkQueuePresentKHR`
+against 0.05 ms in X11. The native Wayland path added later reached 39-46+ FPS in the test window
+after the forced FPS limiter was removed; measurements are specific to that scene and machine.
 
 ## What the port contains
 
@@ -40,6 +45,8 @@ planned fix.
 | :--- | :--- |
 | PAL: files, timing, registry, input, window | `GeneralsMD/Code/Platform/PAL_*.cpp` |
 | Direct3D 8 to Vulkan shim | `GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2/ww3d_d3d9.h`, `GeneralsMD/Code/Platform/PAL_Vulkan.cpp` |
+| Native Wayland window, Vulkan surface and Wayland/X11 input | `GeneralsMD/Code/Platform/PAL_Window.cpp`, `PAL_Vulkan.cpp` |
+| Remake effects, model states and loading-screen texture | `W3DRemakeFx.cpp`, `W3DModelDraw.cpp`, `Code/Data/Art/Textures/` |
 | Tests, including the Vulkan smoke and PAL suites | `GeneralsMD/Code/Tests` |
 
 The Vulkan surface owns its own Xlib connection, closed before the window's. Sharing the window's
@@ -48,8 +55,8 @@ working arrangement, not a proved root cause.
 
 ## Known limits
 
-- The minimap is black at match start for China until its radar upgrade is bought; the USA radar
-  shows immediately.
+- Full HUD/command-bar redesign and custom font replacement are not done yet; the current UI uses
+  Liberation Sans for Cyrillic.
 - The Vulkan renderer keeps a single pipeline per blend mode and one canonical vertex layout, so
   the shim is the cost centre on slow paths; the terrain now culls its tiles and the interface
   batches by texture page.
@@ -57,8 +64,11 @@ working arrangement, not a proved root cause.
 ## Licensing
 
 The source is GPL v3, inherited from the code EA released. The repository history was scrubbed of
-every asset blob it carried: the tree now contains no `.big` archive, map, model or texture from any
-source, and none may be added.
+the game's asset blobs: no `.big` archive, map, model, texture or other EA asset belongs here.
+Small generated UI/text replacements authored for this fork are tracked under `GeneralsMD/Code/Data/`
+(`Art/Textures/Mp_Loaduserinterface_00b.tga`, `Audio/`, `Russian/`, `Window/`). Remake graphics from
+[asafb2k/zero-hour-remake](https://github.com/asafb2k/zero-hour-remake) are loaded from the user's
+own `remake-v0.1.0` mod archive, not redistributed in this repository.
 
 The WW3D engine expects four `RequiredAssets` files at runtime (`w3d_missing_texture.tga` and the
 projector and shatter samples). They are not in this repository; take them from the WW3D source drop
