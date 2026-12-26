@@ -221,6 +221,9 @@ int IndexBufferLock(void *buffer, uint32_t offset, uint32_t size, uint32_t flags
 void IndexBufferUnlock(void *buffer);
 
 // ---- interop with the engine's other paths ---------------------------------------------------------
+// Companion maps of a physically based texture set (base colour texture first, then normal,
+// occlusion/roughness/metallic, emissive and team mask); null leaves a map unattached.
+void SetPbrMaps(void *baseColour, void *normal, void *orm, void *emissive, void *teamMask);
 bool NativeActive();                          // backend running for the process (VkGfx_NativeActive)
 void RequestScreenshot(const char *path);     // next presented frame written to path (bmp or png)
 void AddDynamicLight(const float pos[3], const float color[3], float range);

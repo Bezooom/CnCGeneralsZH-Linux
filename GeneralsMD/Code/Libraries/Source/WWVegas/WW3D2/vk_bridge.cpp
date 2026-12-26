@@ -861,6 +861,11 @@ void IndexBufferUnlock(void *buffer)
 
 // ---- interop with the engine's other paths -----------------------------------------------------------
 
+void SetPbrMaps(void *baseColour, void *normal, void *orm, void *emissive, void *teamMask)
+{
+	VkGfx_SetPbrMaps(BaseTex(baseColour), BaseTex(normal), BaseTex(orm), BaseTex(emissive), BaseTex(teamMask));
+}
+
 bool NativeActive() { return VkGfx_NativeActive(); }
 void RequestScreenshot(const char *path) { VkGfx_RequestScreenshot(path); }
 void AddDynamicLight(const float pos[3], const float color[3], float range)

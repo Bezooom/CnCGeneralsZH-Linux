@@ -344,12 +344,27 @@ public:
 
 	virtual TextureClass* As_TextureClass() { return this; }
 
+	virtual ~TextureClass();
+
+	// Remake assets (docs/REMAKE_ASSETS.md): a texture named <set>_alb is the base colour of a
+	// physically based texture set. Its companions <set>_nrm, <set>_orm, <set>_ems and <set>_hcm
+	// are found by name the first time the texture is used and handed to the native renderer with
+	// it. A texture without companions is an ordinary texture.
+	enum { PBR_NORMAL = 0, PBR_ORM, PBR_EMISSIVE, PBR_TEAM_MASK, PBR_MAP_COUNT };
+	bool Is_Pbr_Albedo();
+	static bool Is_Pbr_Albedo_Name(const char * name);
+
 protected:
+
+	void Resolve_Pbr_Maps();
 
 	WW3DFormat				TextureFormat;
 
 	// legacy
 	TextureFilterClass	Filter;
+
+	TextureClass *			PbrMaps[ PBR_MAP_COUNT ] = {};
+	signed char				PbrState = -1;			// -1 not looked up yet, 0 ordinary texture, 1 base colour of a PBR set
 };
 
 class ZTextureClass : public TextureBaseClass

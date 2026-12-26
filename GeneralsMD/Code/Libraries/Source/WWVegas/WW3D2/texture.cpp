@@ -1013,6 +1013,109 @@ void TextureClass::Apply(unsigned int stage)
 	}
 
 	Filter.Apply(stage);
+
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+	// Base colour of a remake asset's texture set: the native renderer gets the companion maps
+	// with it. They are attached to the texture object itself, so nothing has to be undone when
+	// another texture is applied.
+	if (stage == 0 && PbrState != 0 && vkb::NativeActive())
+	{
+		if (PbrState < 0)
+			Resolve_Pbr_Maps();
+		if (PbrState > 0)
+		{
+			IDirect3DBaseTexture9 * maps[PBR_MAP_COUNT] = { NULL };
+			for (int i = 0; i < PBR_MAP_COUNT; ++i)
+			{
+				TextureClass * map = PbrMaps[i];
+				if (map != NULL)
+				{
+					if (!map->Initialized)
+						map->Init();
+					map->LastAccessed = LastAccessed;
+					maps[i] = map->Peek_D3D_Base_Texture();
+				}
+			}
+			IDirect3DBaseTexture9 * base = Peek_D3D_Base_Texture();
+			vkb::SetPbrMaps(base ? base->m_vk : NULL,
+				maps[PBR_NORMAL] ? maps[PBR_NORMAL]->m_vk : NULL,
+				maps[PBR_ORM] ? maps[PBR_ORM]->m_vk : NULL,
+				maps[PBR_EMISSIVE] ? maps[PBR_EMISSIVE]->m_vk : NULL,
+				maps[PBR_TEAM_MASK] ? maps[PBR_TEAM_MASK]->m_vk : NULL);
+		}
+	}
+#endif
+}
+
+//**********************************************************************************************
+// Remake assets: companion maps of a physically based texture set, found by name.
+
+TextureClass::~TextureClass()
+{
+	for (int i = 0; i < PBR_MAP_COUNT; ++i)
+		REF_PTR_RELEASE(PbrMaps[i]);
+}
+
+static bool Pbr_Base_Name(const char * name, StringClass & base)
+{
+	// "<set>_alb.tga" (any extension, any case) -> "<set>"
+	if (name == NULL)
+		return false;
+	const char * dot = strrchr(name, '.');
+	const size_t len = dot != NULL ? (size_t)(dot - name) : strlen(name);
+	if (len < 5 || _strnicmp(name + len - 4, "_alb", 4) != 0)
+		return false;
+	base = name;
+	base.Erase((int)len - 4, (int)(strlen(name) - (len - 4)));
+	return true;
+}
+
+bool TextureClass::Is_Pbr_Albedo_Name(const char * name)
+{
+	StringClass base;
+	return Pbr_Base_Name(name, base);
+}
+
+bool TextureClass::Is_Pbr_Albedo()
+{
+	if (PbrState < 0)
+		Resolve_Pbr_Maps();
+	return PbrState > 0;
+}
+
+void TextureClass::Resolve_Pbr_Maps()
+{
+	PbrState = 0;
+	StringClass base;
+	if (!Pbr_Base_Name(Get_Texture_Name(), base) || WW3DAssetManager::Get_Instance() == NULL)
+		return;
+	static const char * const suffix[PBR_MAP_COUNT] = { "_nrm", "_orm", "_ems", "_hcm" };
+	for (int i = 0; i < PBR_MAP_COUNT; ++i)
+	{
+		bool found = false;
+		StringClass file;
+		for (int e = 0; e < 2 && !found; ++e)
+		{
+			file = base;
+			file += suffix[i];
+			file += e == 0 ? ".dds" : ".tga";
+			file_auto_ptr probe(_TheFileFactory, file);
+			found = probe->Is_Available() != 0;
+		}
+		if (!found)
+			continue;
+		file = base;
+		file += suffix[i];
+		file += ".tga";		// the loader tries the .dds of that name first, like for every texture
+		PbrMaps[i] = WW3DAssetManager::Get_Instance()->Get_Texture(file, MIP_LEVELS_ALL);
+	}
+	// a physically based set needs at least a normal or an occlusion/roughness/metallic map;
+	// otherwise this is an ordinary texture
+	if (PbrMaps[PBR_NORMAL] != NULL || PbrMaps[PBR_ORM] != NULL)
+		PbrState = 1;
+	else
+		for (int i = 0; i < PBR_MAP_COUNT; ++i)
+			REF_PTR_RELEASE(PbrMaps[i]);
 }
 
 //**********************************************************************************************

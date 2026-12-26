@@ -60,6 +60,10 @@
 #include "camera.h"
 #include "stripoptimizer.h"
 #include "meshgeometry.h"
+#include "texture.h"
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+#include "vk_engine_hooks.h"
+#endif
 
 /*
 ** Global Instance of the DX8MeshRender
@@ -1732,6 +1736,13 @@ void DX8TextureCategoryClass::Render(void)
 
 	bool renderTasksRemaining=false;
 
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+	// Remake assets: meshes textured with the base colour of a physically based set get their
+	// owner's colour through the set's team mask (remake PBR material).
+	TextureClass * pbr_texture = Peek_Texture(0);
+	const bool pbr_category = pbr_texture != NULL && pbr_texture->Is_Pbr_Albedo();
+#endif
+
 	PolyRenderTaskClass * prt = render_task_head;
 	PolyRenderTaskClass * last_prt = NULL;
 
@@ -1816,6 +1827,19 @@ void DX8TextureCategoryClass::Render(void)
 		else {
 			SNAPSHOT_SAY(("No light environment\n"));
 		}
+
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+		if (pbr_category)
+		{
+			// the colour the model was created with (W3DAssetManager::Create_Render_Obj) is kept
+			// on its top level object
+			unsigned int object_color = 0;
+			for (RenderObjClass * robj = mesh; robj != NULL; robj = robj->Get_Container())
+				if (object_color == 0)
+					object_color = robj->Get_ObjectColor();
+			VkGfx_SetObjectColor(object_color);
+		}
+#endif
 
 		/*
 		** Support for ALIGNED and ORIENTED camera modes
