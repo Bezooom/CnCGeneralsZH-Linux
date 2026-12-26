@@ -4825,7 +4825,14 @@ void InGameUI::createMouseoverHint( const GameMessage *msg )
 				UnicodeString tooltip;
 				//if (TheRecorder->isMultiplayer() && player->getPlayerType() == PLAYER_HUMAN)
 				if (TheRecorder->isMultiplayer() && player->isPlayableSide())
-					tooltip.format(L"%s\n%s", str.str(), ((Player *)player)->getPlayerDisplayName().str());
+				{
+					// Concatenate wide strings directly: glibc's vswprintf treats %s as a
+					// narrow string, so formatting WideChar* through %s turns every Cyrillic
+					// object name into two replacement glyphs.
+					tooltip = str;
+					tooltip.concat( L"\n" );
+					tooltip.concat( ((Player *)player)->getPlayerDisplayName() );
+				}
 				else
 					tooltip = str;
 
@@ -6483,14 +6490,21 @@ void InGameUI::postDraw( void )
 					Int min = readySecs/60;
 					Int sec = readySecs - min*60;
 					
+					line = info->timerText;
 					if (!info->isCountdown)
-						line.format(L"%s %d", info->timerText.str(), framesLeft);
+					{
+						UnicodeString count;
+						count.format(L" %d", framesLeft);
+						line.concat( count );
+					}
 					else
 					{
+						UnicodeString clock;
 						if (sec >= 10)
-							line.format(L"%s %d:%d", info->timerText.str(), min, sec);
+							clock.format(L" %d:%d", min, sec );
 						else
-							line.format(L"%s %d:0%d", info->timerText.str(), min, sec);
+							clock.format(L" %d:0%d", min, sec );
+						line.concat( clock );
 					}
 					info->displayString->setText(line);
 				}

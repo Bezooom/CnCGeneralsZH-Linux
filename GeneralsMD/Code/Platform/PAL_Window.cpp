@@ -25,7 +25,6 @@ extern Win32Mouse *TheWin32Mouse;
 #include <poll.h>
 #include <sys/mman.h>
 #include <unistd.h>
-#include <linux/input-event-codes.h>
 
 #include <wayland-client.h>
 #include <wayland-cursor.h>
@@ -37,6 +36,13 @@ static PlatformWindowInfo s_info = {
 };
 
 static Atom s_wmDeleteMessage = 0;
+
+// Linux input-event-codes.h defines KEY_UP/KEY_DOWN/... as evdev codes, which
+// shadow the game's DIK_* KEY_* values from KeyDefs.h.  Only the three mouse
+// button codes are needed here, so keep them local.
+static const uint32_t EVDEV_BTN_LEFT = 0x110;
+static const uint32_t EVDEV_BTN_RIGHT = 0x111;
+static const uint32_t EVDEV_BTN_MIDDLE = 0x112;
 
 static unsigned char X11KeyToScanCode(KeySym keysym, unsigned int keycode)
 {
@@ -76,6 +82,19 @@ static unsigned char X11KeyToScanCode(KeySym keysym, unsigned int keycode)
         case XK_Alt_R: return KEY_RALT;
         case XK_Caps_Lock: return KEY_CAPS;
         default:
+            // Wayland keycodes are evdev+8.  If the compositor did not supply an XKB
+            // keymap, keysyms are NoSymbol and the direct scancode fallback would send
+            // evdev codes where the engine expects DIK_* codes for arrows.  Map the
+            // four arrows explicitly so camera scrolling works on that path too.
+            if (keysym == NoSymbol) {
+                switch (keycode) {
+                    case 111: return KEY_UP;
+                    case 116: return KEY_DOWN;
+                    case 113: return KEY_LEFT;
+                    case 114: return KEY_RIGHT;
+                    default: break;
+                }
+            }
             if (keycode >= 8 && keycode <= 255) {
                 return (unsigned char)(keycode - 8);
             }
@@ -175,9 +194,9 @@ static void wayland_pointer_button(void *, wl_pointer *, uint32_t serial, uint32
     (void)serial;
     const bool down = (state == WL_POINTER_BUTTON_STATE_PRESSED);
     UINT msg = 0;
-    if (button == BTN_LEFT) msg = down ? WM_LBUTTONDOWN : WM_LBUTTONUP;
-    else if (button == BTN_RIGHT) msg = down ? WM_RBUTTONDOWN : WM_RBUTTONUP;
-    else if (button == BTN_MIDDLE) msg = down ? WM_MBUTTONDOWN : WM_MBUTTONUP;
+    if (button == EVDEV_BTN_LEFT) msg = down ? WM_LBUTTONDOWN : WM_LBUTTONUP;
+    else if (button == EVDEV_BTN_RIGHT) msg = down ? WM_RBUTTONDOWN : WM_RBUTTONUP;
+    else if (button == EVDEV_BTN_MIDDLE) msg = down ? WM_MBUTTONDOWN : WM_MBUTTONUP;
     if (msg) {
         wayland_send_mouse(s_wl.pointerX, s_wl.pointerY, msg, 0, (DWORD)time);
     }
