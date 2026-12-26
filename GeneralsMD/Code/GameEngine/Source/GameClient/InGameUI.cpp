@@ -1268,6 +1268,53 @@ InGameUI::~InGameUI()
 	delete TheControlBar;
 	TheControlBar = NULL;
 
+	// These are all created lazily while drawing and live on the display string manager's master
+	// list until freed; the manager asserts the list is empty when it is destroyed.
+	if( TheDisplayStringManager )
+	{
+		DisplayString *strings[] =
+		{
+			m_hudDisplayString,
+			m_peaceTimeDisplayString,
+			m_peaceTimeLabelDisplayString,
+			m_peaceCountdownDisplayString
+		};
+		for( Int i = 0; i < ARRAY_SIZE( strings ); ++i )
+		{
+			if( strings[ i ] )
+				TheDisplayStringManager->freeDisplayString( strings[ i ] );
+		}
+		m_hudDisplayString = NULL;
+		m_peaceTimeDisplayString = NULL;
+		m_peaceTimeLabelDisplayString = NULL;
+		m_peaceCountdownDisplayString = NULL;
+
+		for( Int i = 0; i < HUD_TOGGLE_ROWS; ++i )
+		{
+			if( m_hudToggleStrings[ i ] )
+				TheDisplayStringManager->freeDisplayString( m_hudToggleStrings[ i ] );
+			m_hudToggleStrings[ i ] = NULL;
+		}
+		for( Int i = 0; i < STRIP_OVERFLOW_STRINGS; ++i )
+		{
+			if( m_productionStripOverflow[ i ] )
+				TheDisplayStringManager->freeDisplayString( m_productionStripOverflow[ i ] );
+			m_productionStripOverflow[ i ] = NULL;
+		}
+		for( Int i = 0; i < STRIP_SECONDS_STRINGS; ++i )
+		{
+			if( m_stripSecondsString[ i ] )
+				TheDisplayStringManager->freeDisplayString( m_stripSecondsString[ i ] );
+			m_stripSecondsString[ i ] = NULL;
+		}
+		for( Int i = 0; i < STRIP_QUANTITY_STRINGS; ++i )
+		{
+			if( m_stripQuantityString[ i ] )
+				TheDisplayStringManager->freeDisplayString( m_stripQuantityString[ i ] );
+			m_stripQuantityString[ i ] = NULL;
+		}
+	}
+
 	// free all the display strings if we're
 	removeMilitarySubtitle();
 

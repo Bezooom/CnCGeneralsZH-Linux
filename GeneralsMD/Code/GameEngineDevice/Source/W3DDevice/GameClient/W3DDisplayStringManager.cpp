@@ -33,8 +33,10 @@
 #include "GameClient/GameClient.h"
 #include "GameClient/GameText.h"
 #include "GameClient/DisplayString.h"
+#include "GameClient/Drawable.h"
 #include "GameClient/DrawGroupInfo.h"
 #include "GameClient/GlobalLanguage.h"
+#include "W3DDevice/GameClient/W3DGadget.h"
 #include "W3DDevice/GameClient/W3DDisplayStringManager.h"
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -56,6 +58,10 @@ W3DDisplayStringManager::W3DDisplayStringManager( void )
 //-------------------------------------------------------------------------------------------------
 W3DDisplayStringManager::~W3DDisplayStringManager( void )
 {
+	// static string caches in the drawable and push-button code are linked into our master list
+	DrawableReleaseStaticDisplayStrings();
+	W3DGadgetPushButtonReleaseDisplayStrings();
+
 	for (Int i = 0; i < MAX_GROUPS; ++i) 
 	{
 		if (m_groupNumeralStrings[i])

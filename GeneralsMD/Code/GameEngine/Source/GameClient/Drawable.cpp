@@ -101,6 +101,11 @@
 #define VERY_TRANSPARENT_MATERIAL_PASS_OPACITY (0.001f)
 #define MATERIAL_PASS_OPACITY_FADE_SCALAR (0.8f)
 
+// shared timer labels for the health-bar / countdown overlays; freed at shutdown by
+// DrawableReleaseStaticDisplayStrings() so the display string manager's list empties
+static DisplayString *theProdTimeDisplayString = NULL;
+static DisplayString *theChargeTimeDisplayString = NULL;
+
 static const char *TheDrawableIconNames[] = 
 {
 	"DefaultHeal",
@@ -4417,21 +4422,20 @@ void Drawable::drawHealthBar(const IRegion2D* healthBarRegion)
 			Int secondsLeft = REAL_TO_INT_CEIL( totalFrames * (1.0f - pct * 0.01f) / logicFps );
 
 			// one shared string: draw() renders immediately, and the manager lives for the whole app
-			static DisplayString *prodTimeString = NULL;
-			if( prodTimeString == NULL )
+			if( theProdTimeDisplayString == NULL )
 			{
-				prodTimeString = TheDisplayStringManager->newDisplayString();
-				prodTimeString->setFont( TheFontLibrary->getFont( TheInGameUI->getDrawableCaptionFontName(),
+				theProdTimeDisplayString = TheDisplayStringManager->newDisplayString();
+				theProdTimeDisplayString->setFont( TheFontLibrary->getFont( TheInGameUI->getDrawableCaptionFontName(),
 																TheGlobalLanguageData->adjustFontSize( TheInGameUI->getDrawableCaptionPointSize() - 2 ),
 																FALSE ) );
 			}
 			UnicodeString text;
 			text.format( L"%ds", secondsLeft );
-			if( prodTimeString->getText().compare( text ) != 0 )
-				prodTimeString->setText( text );
+			if( theProdTimeDisplayString->getText().compare( text ) != 0 )
+				theProdTimeDisplayString->setText( text );
 			Int textW, textH;
-			prodTimeString->getSize( &textW, &textH );
-			prodTimeString->draw( healthBarRegion->lo.x, prodY - textH,
+			theProdTimeDisplayString->getSize( &textW, &textH );
+			theProdTimeDisplayString->draw( healthBarRegion->lo.x, prodY - textH,
 														GameMakeColor( 255, 255, 255, 255 ), GameMakeColor( 0, 0, 0, 255 ) );
 
 			// whatever comes next goes above the seconds, not through them
@@ -4582,23 +4586,22 @@ void Drawable::drawHealthBar(const IRegion2D* healthBarRegion)
 						logicFps = LOGICFRAMES_PER_SECOND;
 
 					// one shared string: draw() renders immediately and the manager lives for the app
-					static DisplayString *chargeTimeString = NULL;
-					if( chargeTimeString == NULL )
+					if( theChargeTimeDisplayString == NULL )
 					{
-						chargeTimeString = TheDisplayStringManager->newDisplayString();
-						chargeTimeString->setFont( TheFontLibrary->getFont( TheInGameUI->getDrawableCaptionFontName(),
+						theChargeTimeDisplayString = TheDisplayStringManager->newDisplayString();
+						theChargeTimeDisplayString->setFont( TheFontLibrary->getFont( TheInGameUI->getDrawableCaptionFontName(),
 																TheGlobalLanguageData->adjustFontSize( TheInGameUI->getDrawableCaptionPointSize() - 2 ),
 																FALSE ) );
 					}
 
 					UnicodeString text;
 					text.format( L"%ds", REAL_TO_INT_CEIL( INT_TO_REAL( chargeFramesLeft ) / logicFps ) );
-					if( chargeTimeString->getText().compare( text ) != 0 )
-						chargeTimeString->setText( text );
+					if( theChargeTimeDisplayString->getText().compare( text ) != 0 )
+						theChargeTimeDisplayString->setText( text );
 
 					Int textW, textH;
-					chargeTimeString->getSize( &textW, &textH );
-					chargeTimeString->draw( healthBarRegion->lo.x, chargeY - textH,
+					theChargeTimeDisplayString->getSize( &textW, &textH );
+					theChargeTimeDisplayString->draw( healthBarRegion->lo.x, chargeY - textH,
 																	GameMakeColor( 255, 255, 255, 255 ), GameMakeColor( 0, 0, 0, 255 ) );
 				}
 			}
@@ -6321,4 +6324,21 @@ void TintEnvelope::loadPostProcess( void )
 {
 
 }  // end loadPostProcess
+
+// ------------------------------------------------------------------------------------------------
+/** Release the static display strings held for the health-bar overlays */
+// ------------------------------------------------------------------------------------------------
+void DrawableReleaseStaticDisplayStrings( void )
+{
+	if( theProdTimeDisplayString )
+	{
+		TheDisplayStringManager->freeDisplayString( theProdTimeDisplayString );
+		theProdTimeDisplayString = NULL;
+	}
+	if( theChargeTimeDisplayString )
+	{
+		TheDisplayStringManager->freeDisplayString( theChargeTimeDisplayString );
+		theChargeTimeDisplayString = NULL;
+	}
+}
 

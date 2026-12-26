@@ -69,6 +69,7 @@
 
 extern void W3DGadgetPushButtonDraw( GameWindow *window, WinInstanceData *instData );
 extern void W3DGadgetPushButtonImageDraw( GameWindow *window, WinInstanceData *instData );
+extern void W3DGadgetPushButtonReleaseDisplayStrings( void );
 extern void W3DGadgetCheckBoxDraw( GameWindow *window, WinInstanceData *instData );
 extern void W3DGadgetCheckBoxImageDraw( GameWindow *window, WinInstanceData *instData );
 extern void W3DGadgetRadioButtonDraw( GameWindow *window, WinInstanceData *instData );

@@ -239,6 +239,21 @@ static DisplayString *badgeString( const UnicodeString &text, GameFont *font )
 
 }  // end badgeString
 
+//-----------------------------------------------------------------------------
+/** Free the badges' cached display strings; the display string manager calls this before it
+	* destroys itself, since they are linked into its master list. */
+//-----------------------------------------------------------------------------
+void W3DGadgetPushButtonReleaseDisplayStrings( void )
+{
+	for( Int slot = 0; slot < BADGE_STRING_SLOTS; ++slot )
+	{
+		if( theBadgeStrings[ slot ] )
+			TheDisplayStringManager->freeDisplayString( theBadgeStrings[ slot ] );
+		theBadgeStrings[ slot ] = NULL;
+	}
+	theNextBadgeSlot = 0;
+}  // end W3DGadgetPushButtonReleaseDisplayStrings
+
 // drawCountBadge =============================================================
 /** Draw a small number badge in the button's bottom right corner (queued unit
 	* counts, selection sizes).  One shared DisplayString serves every button. */

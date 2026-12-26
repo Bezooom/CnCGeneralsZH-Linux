@@ -90,6 +90,10 @@ extern Bool Drawable_healthBarModeShows( Int healthBarMode, Bool isSelected, Boo
 ///< whether these disabled flags mean the health bar is drawn blue instead of the owner's colour
 extern Bool Drawable_disabledShowsBlueHealthBar( DisabledMaskType disabledFlags );
 
+///< free the shared health-bar timer strings; the display string manager calls this before it
+///< destroys itself, since they are linked into its master list
+extern void DrawableReleaseStaticDisplayStrings( void );
+
 //-----------------------------------------------------------------------------
 //@TODO -- The drawable icon system needs to be implemented in a proper manner -- KM
 //				 Fact 1: Every drawable in the world shouldn't have to have a pointer 
