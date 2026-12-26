@@ -17,6 +17,14 @@
 #include "PAL_Window.h"
 #include "PAL_Vulkan.h"
 #include "vkvertexformat.h"
+#include "vk_bridge.h"
+// One process-wide decision: is the native Vulkan backend the renderer? Decided on first use
+// from vkb::Requested() (GENERALS_GFX or a Vulkan 1.3 loader); falls back to false if device
+// creation fails, in which case the PAL Vulkan shim takes over.
+static inline bool &vk_backend_state() {
+  static bool enabled = vkb::Requested();
+  return enabled;
+}
 #endif
 
 struct IDirect3D9;
@@ -259,10 +267,10 @@ enum D3DBACKBUFFER_TYPE : unsigned {
 };
 
 enum : DWORD {
-  D3DCOLORWRITEENABLE_RED = 0x8,
-  D3DCOLORWRITEENABLE_GREEN = 0x4,
-  D3DCOLORWRITEENABLE_BLUE = 0x2,
-  D3DCOLORWRITEENABLE_ALPHA = 0x1,
+  D3DCOLORWRITEENABLE_RED = 0x1,
+  D3DCOLORWRITEENABLE_GREEN = 0x2,
+  D3DCOLORWRITEENABLE_BLUE = 0x4,
+  D3DCOLORWRITEENABLE_ALPHA = 0x8,
   D3DLOCK_READONLY = 0x00000010,
   D3DLOCK_DISCARD = 0x00002000,
   D3DLOCK_NOOVERWRITE = 0x00001000,
@@ -408,6 +416,10 @@ struct IDirect3DDevice9 {
   IDirect3DIndexBuffer9* m_currentIB = nullptr;
   bool m_inScene = false;
   uint32_t m_currentImageIndex = 0;
+  // Native Vulkan backend device (IDirect3DDevice8*) when GENERALS_GFX selects it; null while the
+  // PAL Vulkan shim (PAL_Vulkan.cpp) is the renderer. Every method below routes to the bridge in
+  // vk_bridge.h when m_vk is set.
+  void* m_vk = nullptr;
   // Fixed-function state the Vulkan path has to reproduce. The engine sets these once per mesh and
   // then draws, so a draw cannot know what to read without them.
   DWORD m_fvf = 0;
@@ -474,6 +486,12 @@ struct IDirect3DDevice9 {
   HRESULT SetIndices(IDirect3DIndexBuffer9* ib) { m_currentIB = ib; return 0; }
   HRESULT SetTransform(D3DTRANSFORMSTATETYPE which, const D3DMATRIX *m) {
     if (!m) return 0;
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (m_vk) {
+      vkb::SetTransform(m_vk, (uint32_t)which, &m->m[0][0]);
+      return 0;
+    }
+#endif
     if (which == D3DTS_WORLD) m_world = *m;
     else if (which == D3DTS_VIEW) m_view = *m;
     else if (which == D3DTS_PROJECTION) m_projection = *m;
@@ -486,32 +504,73 @@ struct IDirect3DDevice9 {
   }
   HRESULT GetTransform(D3DTRANSFORMSTATETYPE which, D3DMATRIX *out) {
     if (!out) return 0;
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (m_vk) {
+      vkb::GetTransform(m_vk, (uint32_t)which, &out->m[0][0]);
+      return 0;
+    }
+#endif
     if (which == D3DTS_WORLD) *out = m_world;
     else if (which == D3DTS_VIEW) *out = m_view;
     else if (which == D3DTS_PROJECTION) *out = m_projection;
     return 0;
   }
-  HRESULT SetStreamSource(UINT stream, IDirect3DVertexBuffer9* vb, UINT offset, UINT stride) {
-    if (stream == 0) {
-      m_currentVB = vb;
-      m_vbOffset = offset;
-      m_vbStride = stride ? stride : 32;
+  HRESULT SetStreamSource(UINT stream, IDirect3DVertexBuffer9* vb, UINT offset, UINT stride);
+  HRESULT DrawIndexedPrimitive(D3DPRIMITIVETYPE, int, int, UINT, UINT, UINT);
+  HRESULT SetMaterial(const D3DMATERIAL9 *mat) {
+    if (mat) {
+      m_material = *mat;
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+      if (m_vk) {
+        vkb::Material material;
+        memcpy(material.diffuse, &mat->Diffuse, 16);
+        memcpy(material.ambient, &mat->Ambient, 16);
+        memcpy(material.specular, &mat->Specular, 16);
+        memcpy(material.emissive, &mat->Emissive, 16);
+        material.power = mat->Power;
+        vkb::SetMaterial(m_vk, material);
+      }
+#endif
     }
     return 0;
   }
-  HRESULT DrawIndexedPrimitive(D3DPRIMITIVETYPE, int, int, UINT, UINT, UINT);
-  HRESULT SetMaterial(const D3DMATERIAL9 *mat) { if (mat) m_material = *mat; return 0; }
   HRESULT SetLight(DWORD index, const D3DLIGHT9 *light) {
     if (index < 4 && light) m_lights[index] = *light;
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (m_vk && light) {
+      vkb::Light l;
+      l.type = (uint32_t)light->Type;
+      memcpy(l.diffuse, &light->Diffuse, 16);
+      memcpy(l.specular, &light->Specular, 16);
+      memcpy(l.ambient, &light->Ambient, 16);
+      l.position[0] = light->Position.x; l.position[1] = light->Position.y; l.position[2] = light->Position.z;
+      l.direction[0] = light->Direction.x; l.direction[1] = light->Direction.y; l.direction[2] = light->Direction.z;
+      l.range = light->Range; l.falloff = light->Falloff;
+      l.attenuation0 = light->Attenuation0; l.attenuation1 = light->Attenuation1; l.attenuation2 = light->Attenuation2;
+      l.theta = light->Theta; l.phi = light->Phi;
+      vkb::SetLight(m_vk, index, l);
+    }
+#endif
     return 0;
   }
   HRESULT LightEnable(DWORD index, BOOL enable) {
     if (index < 4) m_lightEnabled[index] = enable != 0;
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (m_vk) vkb::LightEnable(m_vk, index, enable ? 1 : 0);
+#endif
     return 0;
   }
-  HRESULT SetClipPlane(DWORD, const float*) { return 0; }
+  HRESULT SetClipPlane(DWORD index, const float* plane) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (m_vk && plane) vkb::SetClipPlane(m_vk, index, plane);
+#else
+    (void)index; (void)plane;
+#endif
+    return 0;
+  }
   HRESULT SetRenderState(D3DRENDERSTATETYPE state, DWORD value) {
 #if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (m_vk) { vkb::SetRenderState(m_vk, (uint32_t)state, value); return 0; }
     if (state == D3DRS_LIGHTING) { m_lighting = value; return 0; }
     if (state == D3DRS_COLORVERTEX) { m_colorVertex = value; return 0; }
     if (state == D3DRS_DIFFUSEMATERIALSOURCE) { m_diffuseMaterialSource = value; return 0; }
@@ -556,6 +615,26 @@ struct IDirect3DDevice9 {
   HRESULT SetTextureStageState(UINT, D3DTEXTURESTAGESTATETYPE, DWORD);
   HRESULT SetSamplerState(DWORD stage, D3DSAMPLERSTATETYPE type, DWORD value) {
 #if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (m_vk) {
+      // Direct3D 9 splits sampler state out of the stage; Direct3D 8 keeps both in
+      // SetTextureStageState, where the sampler states live at their own D3D8 numbers.
+      uint32_t stageState = 0;
+      switch (type) {
+      case D3DSAMP_ADDRESSU: stageState = 13; break;
+      case D3DSAMP_ADDRESSV: stageState = 14; break;
+      case D3DSAMP_BORDERCOLOR: stageState = 15; break;
+      case D3DSAMP_MAGFILTER: stageState = 16; break;
+      case D3DSAMP_MINFILTER: stageState = 17; break;
+      case D3DSAMP_MIPFILTER: stageState = 18; break;
+      case D3DSAMP_MIPMAPLODBIAS: stageState = 19; break;
+      case D3DSAMP_MAXMIPLEVEL: stageState = 20; break;
+      case D3DSAMP_MAXANISOTROPY: stageState = 21; break;
+      case D3DSAMP_ADDRESSW: stageState = 25; break;
+      default: break;
+      }
+      if (stageState) vkb::SetTextureStageState(m_vk, stage, stageState, value);
+      return 0;
+    }
     if (stage < (DWORD)kStages) {
       switch (type) {
       case D3DSAMP_ADDRESSU: m_stageAddressU[stage] = value; break;
@@ -570,9 +649,18 @@ struct IDirect3DDevice9 {
     return 0;
   }
   HRESULT TestCooperativeLevel() { return 0; }
-  HRESULT SetFVF(DWORD fvf) { m_fvf = fvf; return 0; }
+  HRESULT SetFVF(DWORD fvf) {
+    m_fvf = fvf;
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (m_vk) vkb::SetFVF(m_vk, fvf);
+#endif
+    return 0;
+  }
   HRESULT GetRenderState(D3DRENDERSTATETYPE state, DWORD *val) {
     if (!val) return 0;
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (m_vk) { *val = vkb::GetRenderState(m_vk, (uint32_t)state); return 0; }
+#endif
     if (state == D3DRS_COLORWRITEENABLE) *val = m_colorWriteEnable;
     else if (state == D3DRS_ALPHABLENDENABLE) *val = m_alphaBlendEnable;
     else if (state == D3DRS_ZENABLE) *val = m_zEnable;
@@ -583,10 +671,26 @@ struct IDirect3DDevice9 {
   }
   HRESULT GetRenderTarget(UINT, IDirect3DSurface9**);
   HRESULT GetDepthStencilSurface(IDirect3DSurface9**);
-  HRESULT SetPixelShaderConstantF(UINT, const float*, UINT) { return 0; }
-  HRESULT SetVertexShaderConstantF(UINT, const float*, UINT) { return 0; }
-  HRESULT Clear(UINT, const RECT*, DWORD flags, DWORD color, float, DWORD) {
+  HRESULT SetPixelShaderConstantF(UINT reg, const float* data, UINT count) {
 #if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (m_vk && data) vkb::SetPixelShaderConstant(m_vk, reg, data, count);
+#else
+    (void)reg; (void)data; (void)count;
+#endif
+    return 0;
+  }
+  HRESULT SetVertexShaderConstantF(UINT reg, const float* data, UINT count) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (m_vk && data) vkb::SetVertexShaderConstant(m_vk, reg, data, count);
+#else
+    (void)reg; (void)data; (void)count;
+#endif
+    return 0;
+  }
+  HRESULT Clear(UINT count, const RECT* rects, DWORD flags, DWORD color, float z, DWORD stencil) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (m_vk) { vkb::Clear(m_vk, flags, color, z, stencil); return 0; }
+    (void)count; (void)rects; (void)z; (void)stencil;
     if (flags & 1) { // D3DCLEAR_TARGET
       float a = ((color >> 24) & 0xFF) / 255.0f;
       float r = ((color >> 16) & 0xFF) / 255.0f;
@@ -611,6 +715,7 @@ struct IDirect3DDevice9 {
   HRESULT EvictManagedResources() { return 0; }
   HRESULT BeginScene() {
 #if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (m_vk) { vkb::BeginScene(m_vk); return 0; }
     if (!m_inScene) {
       if (Platform_BeginVulkanFrame(&m_currentImageIndex)) {
         m_inScene = true;
@@ -619,10 +724,19 @@ struct IDirect3DDevice9 {
 #endif
     return 0;
   }
-  HRESULT EndScene() { return 0; }
+  HRESULT EndScene() {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (m_vk) vkb::EndScene(m_vk);
+#endif
+    return 0;
+  }
   HRESULT Present(const RECT*, const RECT*, HWND, const void*) {
 #if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
-
+    if (m_vk) {
+      vkb::Present(m_vk);
+      Platform_PumpEvents();
+      return 0;
+    }
     if (m_inScene) {
       Platform_EndVulkanFrame(m_currentImageIndex);
       m_inScene = false;
@@ -636,7 +750,17 @@ struct IDirect3DDevice9 {
 #endif
     return 0;
   }
-  HRESULT SetViewport(const D3DVIEWPORT9*) { return 0; }
+  HRESULT SetViewport(const D3DVIEWPORT9* viewport) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (m_vk && viewport) {
+      vkb::SetViewport(m_vk, viewport->X, viewport->Y, viewport->Width, viewport->Height,
+        viewport->MinZ, viewport->MaxZ);
+    }
+#else
+    (void)viewport;
+#endif
+    return 0;
+  }
   HRESULT GetPixelShader(IDirect3DPixelShader9**) { return 0; }
   HRESULT GetVertexShader(IDirect3DVertexShader9**) { return 0; }
   HRESULT ValidateDevice(DWORD*) { return 0; }
@@ -657,7 +781,7 @@ struct IDirect3DDevice9 {
   HRESULT GetTextureStageState(DWORD, D3DTEXTURESTAGESTATETYPE, DWORD*) { return 0; }
   HRESULT GetTexture(DWORD, IDirect3DBaseTexture9**) { return 0; }
   HRESULT SetTexture(DWORD, IDirect3DBaseTexture9*);
-  HRESULT Reset(D3DPRESENT_PARAMETERS*) { return 0; }
+  HRESULT Reset(D3DPRESENT_PARAMETERS*);
   ULONG Release() { return 0; }
 };
 enum D3DCUBEMAP_FACES : unsigned {
@@ -801,6 +925,9 @@ static inline void d3d_write_pixel_bgra(uint8_t* p, D3DFORMAT fmt, uint8_t b, ui
 struct IDirect3DBaseTexture9 {
   uint32_t m_refCount = 1;
   bool m_heapAllocated = false;
+  // Backend texture (IDirect3DTexture8*) when the native Vulkan backend owns this resource;
+  // null while the PAL Vulkan shim path is in use. See vk_bridge.h.
+  void* m_vk = nullptr;
   virtual ~IDirect3DBaseTexture9() {}
   DWORD SetLOD(DWORD) { return 0; }
   // Virtual because the loader asks a texture for its chain before it locks every level: reporting
@@ -845,6 +972,10 @@ struct IDirect3DTexture9 : IDirect3DBaseTexture9 {
 
   ~IDirect3DTexture9() override {
 #if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (m_vk) {
+      vkb::TextureRelease(m_vk);
+      m_vk = nullptr;
+    }
     if (m_vulkanTex) {
       Platform_DestroyVulkanTexture(m_vulkanTex);
       m_vulkanTex = nullptr;
@@ -862,6 +993,18 @@ struct IDirect3DTexture9 : IDirect3DBaseTexture9 {
 
   HRESULT GetSurfaceLevel(UINT, IDirect3DSurface9**);
   HRESULT GetLevelDesc(UINT level, D3DSURFACE_DESC* desc) {
+    if (m_vk) {
+      uint32_t w = 0, h = 0, fmt = 0;
+      if (!vkb::TextureLevelDesc(m_vk, level, &w, &h, &fmt)) return D3DERR_INVALIDCALL;
+      if (desc) {
+        desc->Width = w;
+        desc->Height = h;
+        desc->Format = (D3DFORMAT)fmt;
+        desc->Pool = m_pool;
+        desc->Type = D3DRTYPE_SURFACE;
+      }
+      return 0;
+    }
     if (desc) {
       uint32_t lw = m_width >> level;
       uint32_t lh = m_height >> level;
@@ -873,7 +1016,16 @@ struct IDirect3DTexture9 : IDirect3DBaseTexture9 {
     }
     return 0;
   }
-  HRESULT LockRect(UINT level, D3DLOCKED_RECT* rect, const RECT* pRect, DWORD) {
+  HRESULT LockRect(UINT level, D3DLOCKED_RECT* rect, const RECT* pRect, DWORD flags) {
+    if (m_vk) {
+      vkb::Rect r;
+      const vkb::Rect* pr = nullptr;
+      if (pRect) { r.left = pRect->left; r.top = pRect->top; r.right = pRect->right; r.bottom = pRect->bottom; pr = &r; }
+      int pitch = 0; void* bits = nullptr;
+      if (!vkb::TextureLockRect(m_vk, level, pr, flags, &pitch, &bits)) return D3DERR_INVALIDCALL;
+      if (rect) { rect->Pitch = pitch; rect->pBits = bits; }
+      return 0;
+    }
     if (level == 0) {
       size_t sz = calc_size();
       if (m_buffer.size() < sz) m_buffer.resize(sz);
@@ -915,6 +1067,10 @@ struct IDirect3DTexture9 : IDirect3DBaseTexture9 {
     return 0;
   }
   HRESULT UnlockRect(UINT level) {
+    if (m_vk) {
+      vkb::TextureUnlockRect(m_vk, level);
+      return 0;
+    }
 #if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
     if (level == 0 && m_buffer.size() > 0) {
       // Vulkan holds these as they are. A1R5G5B5 / X1R5G5B5 are deliberately not here: their one
@@ -1050,8 +1206,32 @@ struct IDirect3DSurface9 {
   std::vector<uint8_t> m_buffer;
   uint32_t m_refCount = 1;
   bool m_heapAllocated = false;
+  void* m_vk = nullptr;      // backend surface (IDirect3DSurface8*) when owned by the Vulkan backend
+
+  ~IDirect3DSurface9() {
+    if (m_vk) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+      vkb::SurfaceRelease(m_vk);
+#endif
+      m_vk = nullptr;
+    }
+  }
 
   HRESULT GetDesc(D3DSURFACE_DESC* desc) {
+    if (m_vk) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+      uint32_t w = 0, h = 0, fmt = 0, pool = 0;
+      if (!vkb::SurfaceDesc(m_vk, &w, &h, &fmt, &pool)) return D3DERR_INVALIDCALL;
+      if (desc) {
+        desc->Width = w;
+        desc->Height = h;
+        desc->Format = (D3DFORMAT)fmt;
+        desc->Pool = (D3DPOOL)pool;
+        desc->Type = D3DRTYPE_SURFACE;
+      }
+#endif
+      return 0;
+    }
     if (m_ownerTex) return m_ownerTex->GetLevelDesc(m_level, desc);
     if (desc) {
       desc->Width = m_width;
@@ -1063,6 +1243,17 @@ struct IDirect3DSurface9 {
     return 0;
   }
   HRESULT LockRect(D3DLOCKED_RECT* rect, const RECT* pRect, DWORD flags) {
+    if (m_vk) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+      vkb::Rect r;
+      const vkb::Rect* pr = nullptr;
+      if (pRect) { r.left = pRect->left; r.top = pRect->top; r.right = pRect->right; r.bottom = pRect->bottom; pr = &r; }
+      int pitch = 0; void* bits = nullptr;
+      if (!vkb::SurfaceLockRect(m_vk, pr, flags, &pitch, &bits)) return D3DERR_INVALIDCALL;
+      if (rect) { rect->Pitch = pitch; rect->pBits = bits; }
+#endif
+      return 0;
+    }
     if (m_ownerTex) return m_ownerTex->LockRect(m_level, rect, pRect, flags);
     size_t sz = d3d_calc_surface_size(m_width, m_height, m_format);
     if (m_buffer.size() < sz) m_buffer.resize(sz);
@@ -1076,6 +1267,12 @@ struct IDirect3DSurface9 {
     return 0;
   }
   HRESULT UnlockRect() {
+    if (m_vk) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+      vkb::SurfaceUnlockRect(m_vk);
+#endif
+      return 0;
+    }
     if (m_ownerTex) return m_ownerTex->UnlockRect(m_level);
     return 0;
   }
@@ -1167,13 +1364,31 @@ static inline HRESULT D3D_Copy_Surface_Rects(IDirect3DSurface9* dst, const RECT*
 struct IDirect3DVertexBuffer9 {
   std::vector<uint8_t> m_buffer;
   uint32_t m_refCount = 1;
-  HRESULT Lock(UINT offset, UINT size, void** ppbData, DWORD) {
+  void* m_vk = nullptr;      // backend vertex buffer (IDirect3DVertexBuffer8*)
+  ~IDirect3DVertexBuffer9() {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (m_vk) { vkb::VertexBufferRelease(m_vk); m_vk = nullptr; }
+#endif
+  }
+  HRESULT Lock(UINT offset, UINT size, void** ppbData, DWORD flags) {
+    if (m_vk) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+      return vkb::VertexBufferLock(m_vk, offset, size, flags, ppbData) ? 0 : D3DERR_INVALIDCALL;
+#else
+      return D3DERR_INVALIDCALL;
+#endif
+    }
     size_t needed = offset + (size ? size : 65536);
     if (m_buffer.size() < needed) m_buffer.resize(needed);
     if (ppbData) *ppbData = m_buffer.data() + offset;
     return 0;
   }
-  HRESULT Unlock() { return 0; }
+  HRESULT Unlock() {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (m_vk) vkb::VertexBufferUnlock(m_vk);
+#endif
+    return 0;
+  }
   ULONG AddRef() { return ++m_refCount; }
   ULONG Release() {
     if (m_refCount > 0) --m_refCount;
@@ -1184,13 +1399,31 @@ struct IDirect3DVertexBuffer9 {
 struct IDirect3DIndexBuffer9 {
   std::vector<uint8_t> m_buffer;
   uint32_t m_refCount = 1;
-  HRESULT Lock(UINT offset, UINT size, void** ppbData, DWORD) {
+  void* m_vk = nullptr;      // backend index buffer (IDirect3DIndexBuffer8*)
+  ~IDirect3DIndexBuffer9() {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (m_vk) { vkb::IndexBufferRelease(m_vk); m_vk = nullptr; }
+#endif
+  }
+  HRESULT Lock(UINT offset, UINT size, void** ppbData, DWORD flags) {
+    if (m_vk) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+      return vkb::IndexBufferLock(m_vk, offset, size, flags, ppbData) ? 0 : D3DERR_INVALIDCALL;
+#else
+      return D3DERR_INVALIDCALL;
+#endif
+    }
     size_t needed = offset + (size ? size : 65536);
     if (m_buffer.size() < needed) m_buffer.resize(needed);
     if (ppbData) *ppbData = m_buffer.data() + offset;
     return 0;
   }
-  HRESULT Unlock() { return 0; }
+  HRESULT Unlock() {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (m_vk) vkb::IndexBufferUnlock(m_vk);
+#endif
+    return 0;
+  }
   ULONG AddRef() { return ++m_refCount; }
   ULONG Release() {
     if (m_refCount > 0) --m_refCount;
@@ -1208,6 +1441,24 @@ struct IDirect3DPixelShader9 {
   ULONG Release() { return 0; }
 };
 inline HRESULT IDirect3DTexture9::GetSurfaceLevel(UINT level, IDirect3DSurface9** ppSurface) {
+  if (m_vk) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    void* s8 = nullptr;
+    if (!vkb::TextureGetSurfaceLevel(m_vk, level, &s8)) return D3DERR_INVALIDCALL;
+    if (ppSurface) {
+      auto surf = new IDirect3DSurface9();
+      surf->m_heapAllocated = true;
+      surf->m_vk = s8;
+      surf->m_ownerTex = this;
+      surf->m_level = level;
+      this->AddRef();
+      *ppSurface = surf;
+    } else {
+      vkb::SurfaceRelease(s8);
+    }
+    return 0;
+#endif
+  }
   if (ppSurface) {
     auto surf = new IDirect3DSurface9();
     surf->m_heapAllocated = true;
@@ -1218,7 +1469,23 @@ inline HRESULT IDirect3DTexture9::GetSurfaceLevel(UINT level, IDirect3DSurface9*
   }
   return 0;
 }
-inline HRESULT IDirect3DDevice9::CreateIndexBuffer(UINT size, DWORD, D3DFORMAT, D3DPOOL, IDirect3DIndexBuffer9** pp, HANDLE) {
+inline HRESULT IDirect3DDevice9::CreateIndexBuffer(UINT size, DWORD usage, D3DFORMAT format, D3DPOOL pool, IDirect3DIndexBuffer9** pp, HANDLE) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+  if (m_vk) {
+    void* ib8 = nullptr;
+    if (!vkb::CreateIndexBuffer(m_vk, size, usage, format, pool, &ib8)) return D3DERR_INVALIDCALL;
+    if (pp) {
+      auto ib = new IDirect3DIndexBuffer9();
+      ib->m_vk = ib8;
+      *pp = ib;
+    } else {
+      vkb::IndexBufferRelease(ib8);
+    }
+    return 0;
+  }
+#else
+  (void)usage; (void)format; (void)pool;
+#endif
   if (pp) {
     auto ib = new IDirect3DIndexBuffer9();
     if (size) ib->m_buffer.resize(size);
@@ -1226,7 +1493,23 @@ inline HRESULT IDirect3DDevice9::CreateIndexBuffer(UINT size, DWORD, D3DFORMAT, 
   }
   return 0;
 }
-inline HRESULT IDirect3DDevice9::CreateVertexBuffer(UINT size, DWORD, DWORD, D3DPOOL, IDirect3DVertexBuffer9** pp, HANDLE) {
+inline HRESULT IDirect3DDevice9::CreateVertexBuffer(UINT size, DWORD usage, DWORD fvf, D3DPOOL pool, IDirect3DVertexBuffer9** pp, HANDLE) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+  if (m_vk) {
+    void* vb8 = nullptr;
+    if (!vkb::CreateVertexBuffer(m_vk, size, usage, fvf, pool, &vb8)) return D3DERR_INVALIDCALL;
+    if (pp) {
+      auto vb = new IDirect3DVertexBuffer9();
+      vb->m_vk = vb8;
+      *pp = vb;
+    } else {
+      vkb::VertexBufferRelease(vb8);
+    }
+    return 0;
+  }
+#else
+  (void)usage; (void)fvf; (void)pool;
+#endif
   if (pp) {
     auto vb = new IDirect3DVertexBuffer9();
     if (size) vb->m_buffer.resize(size);
@@ -1235,6 +1518,35 @@ inline HRESULT IDirect3DDevice9::CreateVertexBuffer(UINT size, DWORD, DWORD, D3D
   return 0;
 }
 inline HRESULT IDirect3DDevice9::CreateTexture(UINT width, UINT height, UINT levels, DWORD usage, D3DFORMAT format, D3DPOOL pool, IDirect3DTexture9** pp, HANDLE*) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+  if (m_vk) {
+    // The native Vulkan backend implements render-target textures, unlike the PAL shim below.
+    void* t8 = nullptr;
+    if (!vkb::CreateTexture(m_vk, width, height, levels, usage, format, pool, &t8)) {
+      if (pp) *pp = nullptr;
+      return D3DERR_INVALIDCALL;
+    }
+    if (pp) {
+      auto tex = new IDirect3DTexture9();
+      tex->m_heapAllocated = true;
+      tex->m_vk = t8;
+      tex->m_width = width ? width : 256;
+      tex->m_height = height ? height : 256;
+      tex->m_format = (format != D3DFMT_UNKNOWN) ? format : D3DFMT_A8R8G8B8;
+      tex->m_pool = pool;
+      uint32_t count = levels;
+      if (count == 0) {
+        count = 1;
+        for (uint32_t extent = width > height ? width : height; extent > 1; extent >>= 1) ++count;
+      }
+      tex->m_levels = count ? count : 1;
+      *pp = tex;
+    } else {
+      vkb::TextureRelease(t8);
+    }
+    return 0;
+  }
+#endif
   if (usage & D3DUSAGE_RENDERTARGET) {
     if (pp) *pp = nullptr;
     return D3DERR_NOTAVAILABLE;
@@ -1274,6 +1586,30 @@ inline HRESULT IDirect3DDevice9::CreateVertexDeclaration(const D3DVERTEXELEMENT9
   return 0;
 }
 inline HRESULT IDirect3DDevice9::CreateOffscreenPlainSurface(UINT width, UINT height, D3DFORMAT format, D3DPOOL pool, IDirect3DSurface9** pp, HANDLE*) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+  if (m_vk) {
+    void* s8 = nullptr;
+    if (!vkb::CreateOffscreenPlainSurface(m_vk, width, height, format, pool, &s8)) {
+      if (pp) *pp = nullptr;
+      return D3DERR_INVALIDCALL;
+    }
+    if (pp) {
+      auto surf = new IDirect3DSurface9();
+      surf->m_heapAllocated = true;
+      surf->m_vk = s8;
+      surf->m_width = width ? width : 256;
+      surf->m_height = height ? height : 256;
+      surf->m_format = (format != D3DFMT_UNKNOWN) ? format : D3DFMT_A8R8G8B8;
+      surf->m_pool = pool;
+      *pp = surf;
+    } else {
+      vkb::SurfaceRelease(s8);
+    }
+    return 0;
+  }
+#else
+  (void)pool;
+#endif
   if (pp) {
     auto surf = new IDirect3DSurface9();
     surf->m_heapAllocated = true;
@@ -1285,13 +1621,52 @@ inline HRESULT IDirect3DDevice9::CreateOffscreenPlainSurface(UINT width, UINT he
   }
   return 0;
 }
-inline HRESULT IDirect3DDevice9::CreateDepthStencilSurface(UINT, UINT, D3DFORMAT, D3DMULTISAMPLE_TYPE, DWORD, BOOL, IDirect3DSurface9** pp, HANDLE*) {
+inline HRESULT IDirect3DDevice9::CreateDepthStencilSurface(UINT width, UINT height, D3DFORMAT format, D3DMULTISAMPLE_TYPE multisample, DWORD, BOOL, IDirect3DSurface9** pp, HANDLE*) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+  if (m_vk) {
+    void* s8 = nullptr;
+    if (!vkb::CreateDepthStencilSurface(m_vk, width, height, format, multisample, &s8)) {
+      if (pp) *pp = nullptr;
+      return D3DERR_INVALIDCALL;
+    }
+    if (pp) {
+      auto surf = new IDirect3DSurface9();
+      surf->m_heapAllocated = true;
+      surf->m_vk = s8;
+      surf->m_width = width ? width : 256;
+      surf->m_height = height ? height : 256;
+      surf->m_format = format;
+      surf->m_pool = D3DPOOL_DEFAULT;
+      *pp = surf;
+    } else {
+      vkb::SurfaceRelease(s8);
+    }
+    return 0;
+  }
+#else
+  (void)width; (void)height; (void)format; (void)multisample;
+#endif
   static IDirect3DSurface9 s_surf;
   if (pp) *pp = &s_surf;
   return 0;
 }
 static IDirect3DSurface9 s_defaultRenderTarget;
 inline HRESULT IDirect3DDevice9::GetRenderTarget(UINT, IDirect3DSurface9** pp) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+  if (m_vk) {
+    void* s8 = vkb::GetRenderTarget(m_vk);
+    if (!s8) return D3DERR_INVALIDCALL;
+    if (pp) {
+      auto surf = new IDirect3DSurface9();
+      surf->m_heapAllocated = true;
+      surf->m_vk = s8;
+      *pp = surf;
+    } else {
+      vkb::SurfaceRelease(s8);
+    }
+    return 0;
+  }
+#endif
   if (pp) {
     s_defaultRenderTarget.AddRef();
     *pp = &s_defaultRenderTarget;
@@ -1299,11 +1674,41 @@ inline HRESULT IDirect3DDevice9::GetRenderTarget(UINT, IDirect3DSurface9** pp) {
   return 0;
 }
 inline HRESULT IDirect3DDevice9::GetDepthStencilSurface(IDirect3DSurface9** pp) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+  if (m_vk) {
+    void* s8 = vkb::GetDepthStencilSurface(m_vk);
+    if (!s8) return D3DERR_INVALIDCALL;
+    if (pp) {
+      auto surf = new IDirect3DSurface9();
+      surf->m_heapAllocated = true;
+      surf->m_vk = s8;
+      *pp = surf;
+    } else {
+      vkb::SurfaceRelease(s8);
+    }
+    return 0;
+  }
+#endif
   static IDirect3DSurface9 s_surf;
   if (pp) *pp = &s_surf;
   return 0;
 }
 inline HRESULT IDirect3DDevice9::GetBackBuffer(UINT, UINT, D3DBACKBUFFER_TYPE, IDirect3DSurface9** pp) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+  if (m_vk) {
+    void* s8 = vkb::GetBackBuffer(m_vk);
+    if (!s8) return D3DERR_INVALIDCALL;
+    if (pp) {
+      auto surf = new IDirect3DSurface9();
+      surf->m_heapAllocated = true;
+      surf->m_vk = s8;
+      *pp = surf;
+    } else {
+      vkb::SurfaceRelease(s8);
+    }
+    return 0;
+  }
+#endif
   // The back buffer is the swapchain image this frame draws into, which the Vulkan path renders
   // directly - there is no separate surface object for it. Handing back the default render target
   // is what keeps a Begin_Scene after an offscreen pass drawing to the screen again: a distinct
@@ -1315,11 +1720,29 @@ inline HRESULT IDirect3DDevice9::GetBackBuffer(UINT, UINT, D3DBACKBUFFER_TYPE, I
 inline HRESULT IDirect3DDevice9::GetRenderTargetData(IDirect3DSurface9*, IDirect3DSurface9*) { return 0; }
 inline HRESULT IDirect3DDevice9::SetRenderTarget(DWORD, IDirect3DSurface9* surf) {
   m_currentRenderTarget = surf ? surf : &s_defaultRenderTarget;
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+  if (m_vk) {
+    vkb::SetRenderTarget(m_vk, surf ? surf->m_vk : nullptr);
+    return 0;
+  }
+#endif
   return 0;
 }
 inline HRESULT IDirect3DDevice9::SetDepthStencilSurface(IDirect3DSurface9*) { return 0; }
 inline HRESULT IDirect3DDevice9::UpdateSurface(IDirect3DSurface9* src, const RECT* srcRect, IDirect3DSurface9* dst, const POINT* dstPoint) {
   if (!src || !dst) return D3DERR_INVALIDCALL;
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+  if (m_vk) {
+    if (!src->m_vk || !dst->m_vk) return D3DERR_INVALIDCALL;
+    vkb::Rect r;
+    const vkb::Rect* pr = nullptr;
+    if (srcRect) { r.left = srcRect->left; r.top = srcRect->top; r.right = srcRect->right; r.bottom = srcRect->bottom; pr = &r; }
+    int32_t pt[2] = { 0, 0 };
+    const int32_t* pp = nullptr;
+    if (dstPoint) { pt[0] = dstPoint->x; pt[1] = dstPoint->y; pp = pt; }
+    return vkb::CopySurfaceRects(m_vk, src->m_vk, pr, dst->m_vk, pp, 0) ? 0 : D3DERR_INVALIDCALL;
+  }
+#endif
   if (dstPoint) {
     D3DSURFACE_DESC srcDesc = {};
     src->GetDesc(&srcDesc);
@@ -1331,10 +1754,28 @@ inline HRESULT IDirect3DDevice9::UpdateSurface(IDirect3DSurface9* src, const REC
   return D3D_Copy_Surface_Rects(dst, nullptr, src, srcRect);
 }
 inline HRESULT IDirect3DDevice9::StretchRect(IDirect3DSurface9* src, const RECT* srcRect, IDirect3DSurface9* dst, const RECT* dstRect, D3DTEXTUREFILTERTYPE) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+  if (m_vk) {
+    if (!src || !dst || !src->m_vk || !dst->m_vk) return D3DERR_INVALIDCALL;
+    vkb::Rect r;
+    const vkb::Rect* pr = nullptr;
+    if (srcRect) { r.left = srcRect->left; r.top = srcRect->top; r.right = srcRect->right; r.bottom = srcRect->bottom; pr = &r; }
+    int32_t pt[2] = { 0, 0 };
+    const int32_t* pp = nullptr;
+    if (dstRect) { pt[0] = dstRect->left; pt[1] = dstRect->top; pp = pt; }
+    return vkb::CopySurfaceRects(m_vk, src->m_vk, pr, dst->m_vk, pp, 0) ? 0 : D3DERR_INVALIDCALL;
+  }
+#endif
   return D3D_Copy_Surface_Rects(dst, dstRect, src, srcRect);
 }
 inline HRESULT IDirect3DDevice9::UpdateTexture(IDirect3DBaseTexture9* srcBase, IDirect3DBaseTexture9* dstBase) {
   if (!srcBase || !dstBase) return D3DERR_INVALIDCALL;
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+  if (m_vk) {
+    if (!srcBase->m_vk || !dstBase->m_vk) return D3DERR_INVALIDCALL;
+    return vkb::UpdateTexture(m_vk, srcBase->m_vk, dstBase->m_vk) ? 0 : D3DERR_INVALIDCALL;
+  }
+#endif
   IDirect3DSurface9 *srcSurf = nullptr, *dstSurf = nullptr;
   ((IDirect3DTexture9*)srcBase)->GetSurfaceLevel(0, &srcSurf);
   ((IDirect3DTexture9*)dstBase)->GetSurfaceLevel(0, &dstSurf);
@@ -1363,6 +1804,7 @@ inline void IDirect3DDevice9::sync_vulkan_texture() {
 }
 inline HRESULT IDirect3DDevice9::SetTextureStageState(UINT stage, D3DTEXTURESTAGESTATETYPE type, DWORD value) {
 #if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+  if (m_vk) { vkb::SetTextureStageState(m_vk, stage, (uint32_t)type, value); return 0; }
   if (stage < (UINT)kStages) {
     switch (type) {
     case D3DTSS_COLOROP: m_stageColorOp[stage] = value; break;
@@ -1386,6 +1828,7 @@ inline HRESULT IDirect3DDevice9::SetTextureStageState(UINT stage, D3DTEXTURESTAG
 }
 inline HRESULT IDirect3DDevice9::SetTexture(DWORD stage, IDirect3DBaseTexture9* tex) {
 #if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+  if (m_vk) { vkb::SetTexture(m_vk, stage, tex ? tex->m_vk : nullptr); return 0; }
   if (stage < (DWORD)kStages) {
     m_stageTex[stage] = tex;
     sync_vulkan_texture();
@@ -1657,7 +2100,7 @@ static void draw_canonical(const IDirect3DDevice9 *device, const unsigned char *
   if (!VKLayout_From_FVF(device->m_fvf, layout, 0)) {
     return;
   }
-  if ((device->m_colorWriteEnable & 0x0E) == 0) {
+  if ((device->m_colorWriteEnable & 0x07) == 0) {		// RED|GREEN|BLUE bits (D3D9 values: 1|2|4)
     return;
   }
   if (device->m_currentRenderTarget != nullptr && device->m_currentRenderTarget != &s_defaultRenderTarget) {
@@ -1817,8 +2260,25 @@ static void draw_canonical(const IDirect3DDevice9 *device, const unsigned char *
 }
 #endif
 
+inline HRESULT IDirect3DDevice9::SetStreamSource(UINT stream, IDirect3DVertexBuffer9* vb, UINT offset, UINT stride) {
+  if (stream == 0) {
+    m_currentVB = vb;
+    m_vbOffset = offset;
+    m_vbStride = stride ? stride : 32;
+  }
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+  if (m_vk) vkb::SetStreamSource(m_vk, stream, vb ? vb->m_vk : nullptr, stride);
+#endif
+  return 0;
+}
 inline HRESULT IDirect3DDevice9::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, int base_vertex_index, int min_vertex_index, UINT num_vertices, UINT start_index, UINT prim_count) {
 #if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+  if (m_vk) {
+    // Direct3D 8 carries the base vertex on SetIndices; Direct3D 9 carries it on the draw call.
+    vkb::SetIndices(m_vk, m_currentIB ? m_currentIB->m_vk : nullptr, (uint32_t)base_vertex_index);
+    vkb::DrawIndexedPrimitive(m_vk, (uint32_t)type, (uint32_t)min_vertex_index, num_vertices, start_index, prim_count);
+    return 0;
+  }
   if (m_currentVB && m_currentIB && prim_count > 0 && m_currentVB->m_buffer.size() > 0 && m_currentIB->m_buffer.size() > 0) {
     uint32_t rawIndexCount = (type == D3DPT_TRIANGLELIST) ? (prim_count * 3) : (prim_count + 2);
     size_t vOffset = m_vbOffset + (size_t)base_vertex_index * m_vbStride;
@@ -1917,6 +2377,7 @@ static void build_strip_or_fan_indices(D3DPRIMITIVETYPE type, UINT prim_count, s
 }
 inline HRESULT IDirect3DDevice9::DrawPrimitive(D3DPRIMITIVETYPE type, UINT start_vertex, UINT prim_count) {
 #if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+  if (m_vk) { vkb::DrawPrimitive(m_vk, (uint32_t)type, start_vertex, prim_count); return 0; }
   if (m_currentVB && prim_count > 0 && m_currentVB->m_buffer.size() > 0) {
     uint32_t vertexCount;
     if (type == D3DPT_TRIANGLELIST) vertexCount = prim_count * 3;
@@ -1941,6 +2402,7 @@ inline HRESULT IDirect3DDevice9::DrawPrimitive(D3DPRIMITIVETYPE type, UINT start
 }
 inline HRESULT IDirect3DDevice9::DrawPrimitiveUP(D3DPRIMITIVETYPE type, UINT prim_count, const void* pVertexStreamZeroData, UINT stride) {
 #if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+  if (m_vk) { vkb::DrawPrimitiveUP(m_vk, (uint32_t)type, prim_count, pVertexStreamZeroData, stride); return 0; }
   if (pVertexStreamZeroData && prim_count > 0) {
     uint32_t vertexCount;
     if (type == D3DPT_TRIANGLELIST) vertexCount = prim_count * 3;
@@ -2086,6 +2548,56 @@ struct D3DCAPS9 {
   DWORD MaxTextureStage;
 };
 
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+// Copies the backend's device capabilities (vkb::Caps, mapped from Direct3D 8 caps) into the
+// shim's D3DCAPS9. Direct3D 9 only fields stay zero.
+static inline void vk_fill_caps9(D3DCAPS9* caps, const vkb::Caps& c) {
+  if (!caps) return;
+  memset(caps, 0, sizeof(*caps));
+  caps->DeviceType = (D3DDEVTYPE)c.deviceType;
+  caps->AdapterOrdinal = c.adapterOrdinal;
+  caps->Caps = c.caps; caps->Caps2 = c.caps2; caps->Caps3 = c.caps3;
+  caps->PresentationIntervals = c.presentationIntervals;
+  caps->CursorCaps = c.cursorCaps; caps->DevCaps = c.devCaps;
+  caps->PrimitiveMiscCaps = c.primitiveMiscCaps; caps->RasterCaps = c.rasterCaps;
+  caps->ZCmpCaps = c.zCmpCaps; caps->SrcBlendCaps = c.srcBlendCaps; caps->DestBlendCaps = c.destBlendCaps;
+  caps->AlphaCmpCaps = c.alphaCmpCaps; caps->ShadeCaps = c.shadeCaps;
+  caps->TextureCaps = c.textureCaps; caps->TextureFilterCaps = c.textureFilterCaps;
+  caps->CubeTextureFilterCaps = c.cubeTextureFilterCaps;
+  caps->VolumeTextureFilterCaps = c.volumeTextureFilterCaps;
+  caps->TextureAddressCaps = c.textureAddressCaps;
+  caps->VolumeTextureAddressCaps = c.volumeTextureAddressCaps;
+  caps->LineCaps = c.lineCaps;
+  caps->MaxTextureWidth = c.maxTextureWidth; caps->MaxTextureHeight = c.maxTextureHeight;
+  caps->MaxVolumeExtent = c.maxVolumeExtent;
+  caps->MaxTextureRepeat = c.maxTextureRepeat; caps->MaxTextureAspectRatio = c.maxTextureAspectRatio;
+  caps->MaxAnisotropy = c.maxAnisotropy; caps->MaxVertexW = c.maxVertexW;
+  caps->GuardBandLeft = c.guardBandLeft; caps->GuardBandTop = c.guardBandTop;
+  caps->GuardBandRight = c.guardBandRight; caps->GuardBandBottom = c.guardBandBottom;
+  caps->ExtentsAdjust = c.extentsAdjust;
+  caps->StencilCaps = c.stencilCaps; caps->FVFCaps = c.fvfCaps; caps->TextureOpCaps = c.textureOpCaps;
+  caps->MaxTextureBlendStages = c.maxTextureBlendStages;
+  caps->MaxSimultaneousTextures = c.maxSimultaneousTextures;
+  caps->VertexProcessingCaps = c.vertexProcessingCaps;
+  caps->MaxActiveLights = c.maxActiveLights;
+  caps->MaxUserClipPlanes = c.maxUserClipPlanes;
+  caps->MaxVertexBlendMatrices = c.maxVertexBlendMatrices;
+  caps->MaxVertexBlendMatrixIndex = c.maxVertexBlendMatrixIndex;
+  caps->MaxPointSize = c.maxPointSize;
+  caps->MaxPrimitiveCount = c.maxPrimitiveCount; caps->MaxVertexIndex = c.maxVertexIndex;
+  caps->MaxStreams = c.maxStreams; caps->MaxStreamStride = c.maxStreamStride;
+  caps->VertexShaderVersion = c.vertexShaderVersion; caps->MaxVertexShaderConst = c.maxVertexShaderConst;
+  caps->PixelShaderVersion = c.pixelShaderVersion; caps->PixelShader1xMaxValue = c.pixelShader1xMaxValue;
+  caps->DevCaps2 = c.devCaps2; caps->NumSimultaneousRTs = c.numSimultaneousRTs;
+  caps->StretchRectFilterCaps = c.stretchRectFilterCaps;
+  caps->VS20Caps = c.vs20Caps; caps->PS20Caps = c.ps20Caps;
+  caps->MaxVShaderInstructionsExecuted = c.maxVShaderInstructionsExecuted;
+  caps->MaxPShaderInstructionsExecuted = c.maxPShaderInstructionsExecuted;
+  caps->MaxVertexShader30InstructionSlots = c.maxVertexShader30InstructionSlots;
+  caps->MaxPixelShader30InstructionSlots = c.maxPixelShader30InstructionSlots;
+}
+#endif
+
 #ifndef D3DXMATRIX_DEFINED
 #define D3DXMATRIX_DEFINED
 // D3DXMATRIX stub for d3dx9math.h functions
@@ -2161,6 +2673,27 @@ struct D3DPRESENT_PARAMETERS {
   UINT FullScreen_RefreshRateInHz;
   UINT PresentationInterval;
 };
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+static inline vkb::PresentParameters vk_make_present_params(const D3DPRESENT_PARAMETERS* pp) {
+  vkb::PresentParameters p;
+  if (!pp) return p;
+  p.backBufferWidth = pp->BackBufferWidth;
+  p.backBufferHeight = pp->BackBufferHeight;
+  p.backBufferFormat = (uint32_t)pp->BackBufferFormat;
+  p.backBufferCount = pp->BackBufferCount;
+  p.multiSampleType = (uint32_t)pp->MultiSampleType;
+  p.multiSampleQuality = pp->MultiSampleQuality;
+  p.swapEffect = (uint32_t)pp->SwapEffect;
+  p.deviceWindow = (void*)pp->hDeviceWindow;
+  p.windowed = pp->Windowed ? 1 : 0;
+  p.enableAutoDepthStencil = pp->EnableAutoDepthStencil ? 1 : 0;
+  p.autoDepthStencilFormat = (uint32_t)pp->AutoDepthStencilFormat;
+  p.flags = pp->Flags;
+  p.fullScreenRefreshRate = pp->FullScreen_RefreshRateInHz;
+  p.presentationInterval = pp->PresentationInterval;
+  return p;
+}
+#endif
 struct D3DVERTEXELEMENT9 { BYTE Stream; BYTE Offset; BYTE Type; BYTE Method; BYTE Usage; BYTE UsageIndex; };
 struct D3DADAPTER_IDENTIFIER9 {
   char Driver[512];
@@ -2175,6 +2708,14 @@ struct D3DADAPTER_IDENTIFIER9 {
   DWORD WHQLLevel;
 };
 inline HRESULT IDirect3DDevice9::GetDeviceCaps(D3DCAPS9* caps) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+  if (m_vk) {
+    vkb::Caps c;
+    vkb::DeviceCaps(0, &c);
+    vk_fill_caps9(caps, c);
+    return 0;
+  }
+#endif
   if (caps) {
     memset(caps, 0, sizeof(*caps));
     caps->DeviceType = D3DDEVTYPE_HAL;
@@ -2206,10 +2747,34 @@ inline HRESULT IDirect3DDevice9::GetDeviceCaps(D3DCAPS9* caps) {
 struct IDirect3D9 {
   HRESULT Create(UINT, UINT, D3DFORMAT, D3DFORMAT, UINT, D3DDISPLAYMODE*, IDirect3D9**) { return 0; }
   HRESULT RegisterSoftwareDevice(void*) { return 0; }
-  UINT GetAdapterCount() { return 1; }
-  HRESULT GetAdapterIdentifier(UINT, DWORD, D3DADAPTER_IDENTIFIER9* id) {
+  UINT GetAdapterCount() {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (vk_backend_state()) {
+      uint32_t count = vkb::AdapterCount();
+      if (count) return count;
+    }
+#endif
+    return 1;
+  }
+  HRESULT GetAdapterIdentifier(UINT adapter, DWORD, D3DADAPTER_IDENTIFIER9* id) {
     if (id) {
       memset(id, 0, sizeof(*id));
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+      if (vk_backend_state()) {
+        vkb::AdapterInfo ai;
+        vkb::AdapterIdentifier(adapter, &ai);
+        memcpy(id->Driver, ai.driver, sizeof(id->Driver) - 1);
+        memcpy(id->Description, ai.description, sizeof(id->Description) - 1);
+        strncpy(id->DeviceName, "Vulkan0", sizeof(id->DeviceName) - 1);
+        id->VendorId = ai.vendorId;
+        id->DeviceId = ai.deviceId;
+        id->SubSysId = ai.subsysId;
+        id->Revision = ai.revision;
+        return 0;
+      }
+#else
+      (void)adapter;
+#endif
       strncpy(id->Driver, "Vulkan PAL", sizeof(id->Driver)-1);
       strncpy(id->Description, "Vulkan Render Device", sizeof(id->Description)-1);
       strncpy(id->DeviceName, "Vulkan0", sizeof(id->DeviceName)-1);
@@ -2218,8 +2783,30 @@ struct IDirect3D9 {
     }
     return 0;
   }
-  HRESULT GetAdapterModeCount(UINT, D3DFORMAT) { return 4; }
-  HRESULT EnumAdapterModes(UINT, D3DFORMAT fmt, UINT mode, D3DDISPLAYMODE* d3dmode) {
+  HRESULT GetAdapterModeCount(UINT adapter, D3DFORMAT) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (vk_backend_state()) return (HRESULT)vkb::ModeCount(adapter);
+#else
+    (void)adapter;
+#endif
+    return 4;
+  }
+  HRESULT EnumAdapterModes(UINT adapter, D3DFORMAT fmt, UINT mode, D3DDISPLAYMODE* d3dmode) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (vk_backend_state()) {
+      uint32_t w = 0, h = 0, refresh = 0, format = 0;
+      vkb::EnumMode(adapter, mode, &w, &h, &refresh, &format);
+      if (d3dmode) {
+        d3dmode->Width = w;
+        d3dmode->Height = h;
+        d3dmode->RefreshRate = refresh ? refresh : 60;
+        d3dmode->Format = format ? (D3DFORMAT)format : fmt;
+      }
+      return 0;
+    }
+#else
+    (void)adapter;
+#endif
     if (d3dmode) {
       static const struct { UINT w, h; } modes[4] = {
         { 800, 600 }, { 1024, 768 }, { 1280, 720 }, { 1920, 1080 }
@@ -2232,7 +2819,22 @@ struct IDirect3D9 {
     }
     return 0;
   }
-  HRESULT GetAdapterDisplayMode(UINT, D3DDISPLAYMODE* d3dmode) {
+  HRESULT GetAdapterDisplayMode(UINT adapter, D3DDISPLAYMODE* d3dmode) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (vk_backend_state()) {
+      uint32_t w = 0, h = 0, refresh = 0, format = 0;
+      vkb::DisplayMode(adapter, &w, &h, &refresh, &format);
+      if (d3dmode) {
+        d3dmode->Width = w ? w : 1920;
+        d3dmode->Height = h ? h : 1080;
+        d3dmode->RefreshRate = refresh ? refresh : 60;
+        d3dmode->Format = format ? (D3DFORMAT)format : D3DFMT_X8R8G8B8;
+      }
+      return 0;
+    }
+#else
+    (void)adapter;
+#endif
     if (d3dmode) {
       d3dmode->Width = 1280;
       d3dmode->Height = 720;
@@ -2241,16 +2843,65 @@ struct IDirect3D9 {
     }
     return 0;
   }
-  HRESULT CheckDeviceType(UINT, D3DDEVTYPE, D3DFORMAT, D3DFORMAT, BOOL) { return 0; }
-  HRESULT CheckDeviceFormat(UINT, D3DDEVTYPE, D3DFORMAT, DWORD usage, D3DRESOURCETYPE, D3DFORMAT) {
+  HRESULT CheckDeviceType(UINT adapter, D3DDEVTYPE type, D3DFORMAT displayFormat, D3DFORMAT backBufferFormat, BOOL windowed) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (vk_backend_state()) {
+      return vkb::CheckDeviceType(adapter, type, displayFormat, backBufferFormat, windowed ? 1 : 0) ? 0 : D3DERR_NOTAVAILABLE;
+    }
+#else
+    (void)adapter; (void)type; (void)displayFormat; (void)backBufferFormat; (void)windowed;
+#endif
+    return 0;
+  }
+  HRESULT CheckDeviceFormat(UINT adapter, D3DDEVTYPE type, D3DFORMAT adapterFormat, DWORD usage, D3DRESOURCETYPE rtype, D3DFORMAT format) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (vk_backend_state()) {
+      return vkb::CheckDeviceFormat(adapter, type, adapterFormat, usage, rtype, format) ? 0 : D3DERR_NOTAVAILABLE;
+    }
     if (usage & D3DUSAGE_RENDERTARGET) {
       return D3DERR_NOTAVAILABLE;
     }
+#else
+    (void)adapter; (void)type; (void)adapterFormat; (void)rtype; (void)format;
+    (void)usage;
+#endif
     return 0;
   }
-  HRESULT CheckDeviceMultiSampleType(UINT, D3DDEVTYPE, D3DFORMAT, BOOL, D3DMULTISAMPLE_TYPE, DWORD*) { return 0; }
-  HRESULT CheckDepthStencilMatch(UINT, D3DDEVTYPE, D3DFORMAT, D3DFORMAT, D3DFORMAT) { return 0; }
-  HRESULT GetDeviceCaps(UINT, D3DDEVTYPE, D3DCAPS9* caps) {
+  HRESULT CheckDeviceMultiSampleType(UINT adapter, D3DDEVTYPE type, D3DFORMAT surfaceFormat, BOOL windowed, D3DMULTISAMPLE_TYPE multiSampleType, DWORD* quality) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (vk_backend_state()) {
+      uint32_t levels = 1;
+      const int ok = vkb::CheckDeviceMultiSampleType(adapter, type, surfaceFormat, windowed ? 1 : 0, multiSampleType, &levels);
+      if (quality) *quality = ok ? levels : 0;
+      return ok ? 0 : D3DERR_NOTAVAILABLE;
+    }
+#else
+    (void)adapter; (void)type; (void)surfaceFormat; (void)windowed; (void)multiSampleType;
+#endif
+    if (quality) *quality = 1;
+    return 0;
+  }
+  HRESULT CheckDepthStencilMatch(UINT adapter, D3DDEVTYPE type, D3DFORMAT adapterFormat, D3DFORMAT renderTargetFormat, D3DFORMAT depthStencilFormat) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (vk_backend_state()) {
+      return vkb::CheckDepthStencilMatch(adapter, type, adapterFormat, renderTargetFormat, depthStencilFormat) ? 0 : D3DERR_NOTAVAILABLE;
+    }
+#else
+    (void)adapter; (void)type; (void)adapterFormat; (void)renderTargetFormat; (void)depthStencilFormat;
+#endif
+    return 0;
+  }
+  HRESULT GetDeviceCaps(UINT adapter, D3DDEVTYPE, D3DCAPS9* caps) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (vk_backend_state()) {
+      vkb::Caps c;
+      vkb::DeviceCaps(adapter, &c);
+      vk_fill_caps9(caps, c);
+      return 0;
+    }
+#else
+    (void)adapter;
+#endif
     if (caps) {
       memset(caps, 0, sizeof(*caps));
       caps->DeviceType = D3DDEVTYPE_HAL;
@@ -2279,19 +2930,40 @@ struct IDirect3D9 {
     }
     return 0;
   }
-  HRESULT CreateDevice(UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS*, IDirect3DDevice9** ppDevice) {
+  HRESULT CreateDevice(UINT adapter, D3DDEVTYPE type, HWND hwnd, DWORD behavior, D3DPRESENT_PARAMETERS* pp, IDirect3DDevice9** ppDevice) {
     static IDirect3DDevice9 s_linuxDevice;
     if (ppDevice) *ppDevice = &s_linuxDevice;
 #if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+    if (vk_backend_state()) {
+      PlatformWindowInfo *winInfo = Platform_GetWindowInfo();
+      if (winInfo) vkb::SetX11Window(winInfo->x11Display, winInfo->x11Window);
+      void* device8 = nullptr;
+      if (vkb::CreateDevice(vk_make_present_params(pp), adapter, type, behavior, &device8)) {
+        s_linuxDevice.m_vk = device8;
+        return 0;
+      }
+      fprintf(stderr, "generals: native Vulkan backend failed to start; falling back to the PAL Vulkan shim\n");
+      vk_backend_state() = false;
+    }
     PlatformWindowInfo *winInfo = Platform_GetWindowInfo();
     if (winInfo && !Platform_GetVulkanContext()->isInitialized) {
       Platform_InitVulkan(winInfo);
     }
+#else
+    (void)adapter; (void)type; (void)hwnd; (void)behavior; (void)pp;
 #endif
     return 0;
   }
   ULONG Release() { return 0; }
 };
+inline HRESULT IDirect3DDevice9::Reset(D3DPRESENT_PARAMETERS* pp) {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+  if (m_vk && pp) vkb::Reset(m_vk, vk_make_present_params(pp));
+#else
+  (void)pp;
+#endif
+  return 0;
+}
 #endif
 
 struct ID3DXBuffer {

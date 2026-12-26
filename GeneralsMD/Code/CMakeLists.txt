@@ -581,6 +581,31 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_include_directories(ww3d2 PUBLIC ${WW}/WW3D2 PRIVATE ${WW}/WWLib ${WW}/WWMath)
   # CombinerShader_Key/Generate live in ffshader; the cache cannot resolve them alone.
   target_link_libraries(ww3d2 PUBLIC ffshader ${FREETYPE_LIBRARIES})
+
+  # ---- vulkanbackend ------------------------------------------------------
+  # Native Vulkan renderer ported from asafb2k/zero-hour-remake (GPL-3.0-or-later
+  # with EA additional terms, docs in that repository): an implementation of the
+  # Direct3D 8 interfaces the engine talks to, directly on Vulkan 1.3. The sources
+  # still speak Direct3D 8; Platform/vk_d3d8_compat supplies the minimal d3d8.h
+  # and the Win32 shims the backend calls. No Vulkan loader is linked: the backend
+  # dlopens libvulkan.so.1 itself (VK_NO_PROTOTYPES), as it loads vulkan-1.dll on
+  # Windows. WW3D2's own D3D9 shim is untouched; wiring the engine onto this
+  # backend is a separate step.
+  add_library(vulkanbackend STATIC
+    ${WW}/WW3D2/gfx_vulkan.cpp
+    ${WW}/WW3D2/gfx_null.cpp
+    ${WW}/WW3D2/vk_bridge.cpp)
+  set_target_properties(vulkanbackend PROPERTIES CXX_STANDARD 17)
+  target_include_directories(vulkanbackend PUBLIC ${WW}/WW3D2)
+  target_include_directories(vulkanbackend PRIVATE
+    ${WW} ${WW}/WWLib ${WW}/WWMath
+    ${CMAKE_CURRENT_SOURCE_DIR}/Platform/vk_d3d8_compat)
+  target_compile_definitions(vulkanbackend PUBLIC VK_NO_PROTOTYPES PRIVATE VK_USE_PLATFORM_XLIB_KHR)
+  target_compile_options(vulkanbackend PRIVATE -include "${WW}/WWLib/win.h")
+  target_link_libraries(vulkanbackend PUBLIC dl)
+  # ww3d_d3d9.h routes device calls into the bridge when GENERALS_VK is on; the game links
+  # ww3d2, so the bridge travels with it.
+  target_link_libraries(ww3d2 PUBLIC vulkanbackend)
 endif()
 
 # Phase 8: 1 kHz EIP sampler that symbolizes against the linker map - the
@@ -1171,7 +1196,7 @@ endif()
 # paints the model green; reading a packed colour as a float paints it black. This gate drives the
 # decode itself, so a change to it cannot hide behind the game-engine API.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  add_lib_test(test_vkvertexformat wwlib)
+  add_lib_test(test_vkvertexformat wwlib vulkanbackend)
   target_sources(test_vkvertexformat PRIVATE ${WW}/WW3D2/vkvertexformat.cpp)
   target_include_directories(test_vkvertexformat PRIVATE
     ${WW}/WW3D2 ${WW}/WWLib ${CMAKE_CURRENT_SOURCE_DIR}/Platform)
@@ -1312,6 +1337,17 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(test_vk_pal_shader PRIVATE test_harness Vulkan::Vulkan -lX11)
     add_test(NAME test_vk_pal_shader COMMAND test_vk_pal_shader)
     set_tests_properties(test_vk_pal_shader PROPERTIES LABELS "linux;vulkan;renderer" TIMEOUT 30)
+
+    # Native Vulkan backend (ported from zero-hour-remake): offscreen clear + draw
+    # through its IDirect3D8 implementation on Linux, verified by pixel readback.
+    add_executable(test_vk_backend ${TESTS}/test_vk_backend.cpp)
+    set_target_properties(test_vk_backend PROPERTIES CXX_STANDARD 17)
+    target_include_directories(test_vk_backend PRIVATE
+      ${TESTS} ${CMAKE_CURRENT_SOURCE_DIR}/Platform/vk_d3d8_compat
+      ${WW}/WW3D2 ${WW} ${WW}/WWLib ${WW}/WWMath)
+    target_link_libraries(test_vk_backend PRIVATE test_harness vulkanbackend Threads::Threads)
+    add_test(NAME test_vk_backend COMMAND test_vk_backend)
+    set_tests_properties(test_vk_backend PROPERTIES LABELS "linux;vulkan;renderer" TIMEOUT 60)
   endif()
 
   # PAL contract unit tests
