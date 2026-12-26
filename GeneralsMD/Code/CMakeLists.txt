@@ -1073,6 +1073,9 @@ add_custom_command(TARGET generals POST_BUILD
   COMMAND "${CMAKE_COMMAND}" -E copy_directory
           "${CMAKE_CURRENT_SOURCE_DIR}/Data/Turkish"
           "${CMAKE_CURRENT_SOURCE_DIR}/../Run/Data/Turkish"
+  COMMAND "${CMAKE_COMMAND}" -E copy_directory
+          "${CMAKE_CURRENT_SOURCE_DIR}/Data/Russian"
+          "${CMAKE_CURRENT_SOURCE_DIR}/../Run/Data/Russian"
   # The startup splash.  WinMain loads it from a loose file next to the exe, so
   # the fork's own artwork is a tracked master here rather than a hand-made file
   # in gitignored Run/.

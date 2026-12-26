@@ -1481,7 +1481,7 @@ Int parseDirect3D9(char *args[], int num)
 	 * The names follow TextLanguageType.  A name this build does not know leaves the saved one. */
 Int parseTextLanguage(char *args[], int num)
 {
-	static const char *const TheTextLanguageNames[ TEXT_LANGUAGE_COUNT ] = { "english", "turkish" };
+	static const char *const TheTextLanguageNames[ TEXT_LANGUAGE_COUNT ] = { "english", "turkish", "russian" };
 
 	if (TheWritableGlobalData && num > 1)
 	{
