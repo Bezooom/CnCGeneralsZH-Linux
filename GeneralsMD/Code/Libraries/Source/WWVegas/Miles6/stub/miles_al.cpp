@@ -794,9 +794,9 @@ void pumpStream(StreamSlot &st)
 
 static bool looksLikeMp3(const uint8_t *data, size_t size)
 {
-    if (mp3dec_detect_buf(data, size))
+    if (mp3dec_detect_buf(data, size) == 0)
         return true;
-    /* Music tracks shipped with an ID3v2 header, which mp3dec_detect_buf does not skip. */
+    /* A short buffer below minimp3's probe size can still carry an ID3v2 signature. */
     return size >= 3 && memcmp(data, "ID3", 3) == 0;
 }
 
