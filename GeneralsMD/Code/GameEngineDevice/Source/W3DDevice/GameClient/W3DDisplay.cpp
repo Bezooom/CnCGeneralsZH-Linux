@@ -4078,7 +4078,14 @@ void W3DDisplay::takeScreenShot(void)
 	{
 		static Int shotNumber = 1;
 		char pathname[1024];
-		snprintf(pathname, sizeof(pathname), "%sScreenshots\\shot%03d.bmp", TheGlobalData->getPath_UserData().str(), shotNumber++);
+		for (;;)
+		{
+			snprintf(pathname, sizeof(pathname), "%ssshot%03d.bmp", TheGlobalData->getPath_UserData().str(), shotNumber++);
+			FILE *existing = fopen(pathname, "rb");
+			if (existing == NULL)
+				break;
+			fclose(existing);
+		}
 		VkGfx_RequestScreenshot(pathname);
 		return;
 	}
