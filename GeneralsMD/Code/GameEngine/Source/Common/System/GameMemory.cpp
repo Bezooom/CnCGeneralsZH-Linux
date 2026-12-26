@@ -204,8 +204,10 @@ static Bool theMainInitFlag = false;
 // PRIVATE PROTOTYPES 
 // ----------------------------------------------------------------------------
 
-/// @todo srj -- make this work for 8
-#define MEM_BOUND_ALIGNMENT 4
+/// Every block handed out must be at least as aligned as ::operator new requires on the platform
+/// (16 bytes on x86_64: a C++ object can hold an SSE member).  The game exports its own operator
+/// new, so shared libraries linked at runtime (libopenal, for one) allocate through this pool too.
+#define MEM_BOUND_ALIGNMENT 16
 
 static Int roundUpMemBound(Int i);
 static void *sysAllocateDoNotZero(Int numBytes);
@@ -537,11 +539,13 @@ inline void **BlockCheckpointInfo::getStacktraceInfo() { return m_stacktrace; }
 */
 inline void* MemoryPoolSingleBlock::getUserDataNoDbg()
 {
-	char* p = ((char*)this) + sizeof(MemoryPoolSingleBlock);
+	// pad the header (and the debug wall in front of the user data) up to MEM_BOUND_ALIGNMENT so
+	// the user area lands on that boundary once the block itself is aligned
+	Int offset = ::roundUpMemBound(sizeof(MemoryPoolSingleBlock));
 	#ifdef MEMORYPOOL_BOUNDINGWALL
-	p += WALLSIZE;
+	offset += ::roundUpMemBound(WALLSIZE);
 	#endif
-	return (void*)p;
+	return ((char*)this) + offset;
 }
 
 /**
@@ -563,10 +567,13 @@ inline void* MemoryPoolSingleBlock::getUserData()
 */
 inline /*static*/ Int MemoryPoolSingleBlock::calcRawBlockSize(Int logicalSize) 
 { 
-	Int s = ::roundUpMemBound(logicalSize) + sizeof(MemoryPoolSingleBlock);
+	// every addend is a multiple of MEM_BOUND_ALIGNMENT, so every block in a blob and every raw
+	// block starts on that boundary as well
+	Int s = ::roundUpMemBound(sizeof(MemoryPoolSingleBlock));
 	#ifdef MEMORYPOOL_BOUNDINGWALL
-	s += WALLSIZE*2;
+	s += ::roundUpMemBound(WALLSIZE) * 2;
 	#endif
+	s += ::roundUpMemBound(logicalSize);
 	return s;
 }
 
@@ -909,9 +916,9 @@ void MemoryPoolSingleBlock::initBlock(Int logicalSize, MemoryPoolBlob *owningBlo
 	DEBUG_ASSERTCRASH(pUserData, ("null pUserData"));
 	if (!pUserData)
 		return NULL;
-	char* p = ((char*)pUserData) - sizeof(MemoryPoolSingleBlock);
+	char* p = ((char*)pUserData) - ::roundUpMemBound(sizeof(MemoryPoolSingleBlock));
 	#ifdef MEMORYPOOL_BOUNDINGWALL
-	p -= WALLSIZE;
+	p -= ::roundUpMemBound(WALLSIZE);
 	#endif
 	MemoryPoolSingleBlock *block = (MemoryPoolSingleBlock *)p;
 // yes, verify the block in this case for plain debug mode (not intense-verify mode)
@@ -1522,7 +1529,7 @@ void MemoryPool::init(MemoryPoolFactory *factory, const char *poolName, Int allo
 {
 	m_factory = factory;
 	m_poolName = poolName;
-	m_allocationSize = ::roundUpMemBound(allocationSize);	// round up to four-byte boundary
+	m_allocationSize = ::roundUpMemBound(allocationSize);	// round up to MEM_BOUND_ALIGNMENT
 	m_initialAllocationCount = initialAllocationCount;
 	m_overflowAllocationCount = overflowAllocationCount;
 	m_usedBlocksInPool = 0;
@@ -1558,7 +1565,7 @@ MemoryPool::~MemoryPool()
 */
 MemoryPoolBlob* MemoryPool::createBlob(Int allocationCount)
 {
-	DEBUG_ASSERTCRASH(allocationCount > 0 && allocationCount%MEM_BOUND_ALIGNMENT==0, ("bad allocationCount (must be >0 and evenly divisible by %d)",MEM_BOUND_ALIGNMENT));
+	DEBUG_ASSERTCRASH(allocationCount > 0, ("bad allocationCount (must be >0)"));
 
 	void* __p = sysAllocateDoNotZero(sizeof(MemoryPoolBlob));
 	MemoryPoolBlob* blob = new (__p) MemoryPoolBlob;	// will throw on failure
@@ -2267,7 +2274,7 @@ void *DynamicMemoryAllocator::allocateBytesDoNotZeroImplementation(Int numBytes 
 
 #if defined(_DEBUG) || defined(_INTERNAL)
   // check alignment
-  if (unsigned(result)&3)
+  if ((size_t)result & (MEM_BOUND_ALIGNMENT-1))
     throw ERROR_OUT_OF_MEMORY;
 #endif
 
