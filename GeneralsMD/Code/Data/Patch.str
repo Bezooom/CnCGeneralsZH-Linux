@@ -837,11 +837,11 @@ TOOLTIP:BuildTooltips
 END
 
 GUI:HudOverlay
-"HUD Overlay"
+"HUD Counter"
 END
 
 TOOLTIP:HudOverlay
-"The extra readouts across the top of the screen: power, income and the production strip."
+"The top-right readout: match time, real time, simulation Hz, FPS and unit count."
 END
 
 GUI:ArchiveReplays
