@@ -3061,17 +3061,21 @@ Int GameLogic::rebalanceChildSleepyUpdate(Int i)
 // max efficiency. I have left the pristine non-unrolled
 // version present for clarity. (Yes, this is worth doing.) (srj) 
 #if 1
-	UpdateModulePtr* pI = &m_sleepyUpdates[i];
+	// m_sleepyUpdates[i] on both sides of the dive would run the bounds check on the element
+	// one past the end at the last level, so index the buffer directly and let the loop bounds
+	// be the only guard.
+	UpdateModulePtr* const base = m_sleepyUpdates.data();
+	const Int sz = (Int)m_sleepyUpdates.size();
 
 	// our children are i*2 and i*2+1
   Int child = ((i+1)<<1)-1;
-	UpdateModulePtr* pChild = &m_sleepyUpdates[child];
-	UpdateModulePtr* pSZ = &m_sleepyUpdates[m_sleepyUpdates.size()];	// yes, this is off the end.
-
-  while (pChild < pSZ) 
+  while (child < sz)
 	{
+		UpdateModulePtr* const pI = base + i;
+		UpdateModulePtr* pChild = base + child;
+
 		// choose the higher-priority of the two children; we must be higher-pri than that.
-		if (pChild < pSZ-1 && isLowerPriority(*pChild, *(pChild+1)))
+		if (child + 1 < sz && isLowerPriority(*pChild, *(pChild+1)))
 		{
       ++pChild;
 			++child;
@@ -3094,10 +3098,7 @@ Int GameLogic::rebalanceChildSleepyUpdate(Int i)
 		b->friend_setIndexInLogic(child);
 
 		i = child;
-		pI = pChild;
-
 		child = ((i+1)<<1)-1;
-		pChild = &m_sleepyUpdates[child];
   }
 #else
 	// our children are i*2 and i*2+1
