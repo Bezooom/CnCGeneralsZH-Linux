@@ -26719,6 +26719,10 @@ GUI:HudSuperweaponStrip
 "Таймеры супероружия"
 END
 
+GUI:HudUnits
+"юнитов"
+END
+
 GUI:FpsLimit
 "Ограничение FPS"
 END

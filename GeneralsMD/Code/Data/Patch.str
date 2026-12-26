@@ -1084,6 +1084,10 @@ GUI:HudSuperweaponStrip
 "Superweapon timers"
 END
 
+GUI:HudUnits
+"units"
+END
+
 GUI:FpsLimit
 "FPS Limit"
 END

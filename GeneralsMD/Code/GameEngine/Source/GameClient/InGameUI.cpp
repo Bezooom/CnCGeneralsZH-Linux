@@ -8063,11 +8063,10 @@ void InGameUI::drawHudOverlay( void )
 	UnsignedInt realSecs = (nowMs - m_hudRealClockBaseMs) / 1000;
 
 	UnicodeString text;
-	text.format( L"%02d:%02d:%02d(%02d:%02d:%02d)   %dhz(%dfps) %s",
+	text.format( L"%02d:%02d:%02d / %02d:%02d:%02d   %d Hz   %d FPS",
 							 gameSecs / 3600, (gameSecs / 60) % 60, gameSecs % 60,
 							 realSecs / 3600, (realSecs / 60) % 60, realSecs % 60,
-							 REAL_TO_INT( m_hudLogicHz + 0.5f ), REAL_TO_INT( m_hudFps + 0.5f ),
-							 TheDisplay->getRendererName() );
+							 REAL_TO_INT( m_hudLogicHz + 0.5f ), REAL_TO_INT( m_hudFps + 0.5f ) );
 
 	// the lobby's unit limit, as this player's own share and not the match total: what stands and
 	// what is queued, against the number the production queue refuses at
@@ -8076,7 +8075,8 @@ void InGameUI::drawHudOverlay( void )
 	if( unitCap > 0 && localPlayer && !localPlayer->isPlayerObserver() )
 	{
 		UnicodeString units;
-		units.format( L"   %d/%d units", localPlayer->countUnitsTowardCap(), unitCap );
+		units.format( L"   %d/%d ", localPlayer->countUnitsTowardCap(), unitCap );
+		units.concat( TheGameText->fetch( "GUI:HudUnits" ) );
 		text.concat( units );
 	}
 
