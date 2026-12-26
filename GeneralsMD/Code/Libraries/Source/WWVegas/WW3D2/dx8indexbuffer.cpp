@@ -75,7 +75,7 @@ static int _IndexBufferTotalSize;
 //
 // ----------------------------------------------------------------------------
 
-IndexBufferClass::IndexBufferClass(unsigned type_, unsigned short index_count_)
+IndexBufferClass::IndexBufferClass(unsigned type_, unsigned index_count_)
 	:
 	index_count(index_count_),
 	type(type_),
@@ -318,7 +318,7 @@ IndexBufferClass::AppendLockClass::~AppendLockClass()
 //
 // ----------------------------------------------------------------------------
 
-DX8IndexBufferClass::DX8IndexBufferClass(unsigned short index_count_,UsageType usage)
+DX8IndexBufferClass::DX8IndexBufferClass(unsigned index_count_,UsageType usage)
 	:
 	IndexBufferClass(BUFFER_TYPE_DX8,index_count_)
 {
@@ -399,7 +399,7 @@ DX8IndexBufferClass::~DX8IndexBufferClass()
 //
 // ----------------------------------------------------------------------------
 
-SortingIndexBufferClass::SortingIndexBufferClass(unsigned short index_count_)
+SortingIndexBufferClass::SortingIndexBufferClass(unsigned index_count_)
 	:
 	IndexBufferClass(BUFFER_TYPE_SORTING,index_count_)
 {

@@ -64,12 +64,12 @@ class IndexBufferClass : public W3DMPO, public RefCountClass
 protected:
 	virtual ~IndexBufferClass();
 public:
-	IndexBufferClass(unsigned type, unsigned short index_count);
+	IndexBufferClass(unsigned type, unsigned index_count);		// a count, not an index: static buffers of big meshes hold more than 65535 indices
 
 	void Copy(unsigned int* indices,unsigned start_index,unsigned index_count);
 	void Copy(unsigned short* indices,unsigned start_index,unsigned index_count);
 
-	inline unsigned short Get_Index_Count() const { return index_count; }
+	inline unsigned Get_Index_Count() const { return index_count; }
 
 	inline unsigned Type() const { return type; }
 
@@ -107,7 +107,7 @@ public:
 
 protected:
 	mutable int					engine_refs;
-	unsigned short				index_count;		// number of indices
+	unsigned						index_count;		// number of indices
 	unsigned						type;
 };
 
@@ -177,7 +177,7 @@ public:
 		USAGE_NPATCHES=4
 	};
 
-	DX8IndexBufferClass(unsigned short index_count,UsageType usage=USAGE_DEFAULT);
+	DX8IndexBufferClass(unsigned index_count,UsageType usage=USAGE_DEFAULT);
 	~DX8IndexBufferClass();
 
 	void Copy(unsigned int* indices,unsigned start_index,unsigned index_count);
@@ -214,7 +214,7 @@ class SortingIndexBufferClass : public IndexBufferClass
 	friend IndexBufferClass::AppendLockClass;
 	friend DynamicIBAccessClass::WriteLockClass;
 public:
-	SortingIndexBufferClass(unsigned short index_count);
+	SortingIndexBufferClass(unsigned index_count);
 	~SortingIndexBufferClass();
 
 protected:
