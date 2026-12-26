@@ -53,6 +53,9 @@
 #include "WW3D2/part_emt.h"
 #endif
 
+class PhysicsBehavior;
+class Object;
+
 //-------------------------------------------------------------------------------------------------
 class W3DTankTruckDrawModuleData : public W3DModelDrawModuleData
 {
@@ -140,17 +143,34 @@ protected:
 	ParticleSystem* m_treadDebrisRight;
 
 	enum TreadType { TREAD_LEFT, TREAD_RIGHT, TREAD_MIDDLE };	//types of treads for different vehicles
-	enum {MAX_TREADS_PER_TANK=4};
+	enum {MAX_TREADS_PER_TANK=16};
 
 	struct TreadObjectInfo
 	{
 		RenderObjClass	*m_robj;	///<sub-object for tread
 		TreadType	m_type;			///<kind of tread
 		RenderObjClass::Material_Override m_materialSettings;	///<used to set current uv scroll amount.
+		Real m_tileLength;		///< remake belt: length along the belt of one U unit of its texture (0: scrolled the 2003 way)
+		Bool m_onLeft;			///< remake belt: on the +Y side of the model
 	};
 
 	TreadObjectInfo m_treads[MAX_TREADS_PER_TANK];
 	Int m_treadCount;
+
+	// Road wheels, idlers and sprockets of remake half-tracks (nodes WHEELL01..08 / WHEELR01..08, pivot on the axle, axle along local Y)
+	enum { MAX_TANK_WHEELS = 16 };
+	Int m_wheelBone[MAX_TANK_WHEELS];
+	Real m_wheelRadius[MAX_TANK_WHEELS];
+	Real m_wheelAngle[MAX_TANK_WHEELS];
+	Bool m_wheelLeft[MAX_TANK_WHEELS];
+	Int m_wheelCount = 0;
+	Real m_wheelHalfTrack = 7.0f;
+	Coord3D m_lastWheelDirection = { 1.0f, 0.0f, 0.0f };
+	Real m_travelLeft = 0.0f, m_travelRight = 0.0f;
+	void updateWheelBones();
+	void measureTracks();
+	void trackTravel(Object *obj, PhysicsBehavior *physics);
+	void turnWheels();
 
 	RenderObjClass *m_prevRenderObj;
 

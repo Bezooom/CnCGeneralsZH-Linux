@@ -28,6 +28,9 @@
 
 #include <stdlib.h>
 #include <math.h>
+#include <stdio.h>
+#include <algorithm>
+#include <vector>
 
 #include "Common/Thing.h"
 #include "Common/ThingFactory.h"
@@ -46,6 +49,10 @@
 #include "W3DDevice/GameClient/W3DGameClient.h"
 #include "W3DDevice/GameClient/Module/W3DTankTruckDraw.h"
 #include "WW3D2/matinfo.h"
+#include "WW3D2/texture.h"
+#include "WW3D2/hlod.h"
+#include "WW3D2/mesh.h"
+#include "WW3D2/meshmdl.h"
 
 //#define SHOW_TANK_DEBRIS
 //-------------------------------------------------------------------------------------------------
@@ -406,6 +413,11 @@ void W3DTankTruckDraw::updateTreadPositions(Real uvDelta)
 
 	for (Int i=0; i<m_treadCount; i++)
 	{
+		if (pTread->m_tileLength != 0.0f)
+		{
+			pTread++;
+			continue;
+		}
 		if (pTread->m_type == TREAD_MIDDLE)	//this tread needs to scroll backwards
 			offset_u = pTread->m_materialSettings.customUVOffset.X + uvDelta;
 		else
@@ -414,12 +426,88 @@ void W3DTankTruckDraw::updateTreadPositions(Real uvDelta)
 		else
 		if (pTread->m_type == TREAD_RIGHT)	//this tread needs to scroll backwards
 			offset_u = pTread->m_materialSettings.customUVOffset.X - uvDelta;
-				
+		else
+		{
+			offset_u = 0.0f;
+		}
+
 		// ensure coordinates of offset are in [0, 1] range:
 		offset_u = offset_u - WWMath::Floor(offset_u);
 		pTread->m_materialSettings.customUVOffset.Set(offset_u,0);
 		pTread++;
 	}
+}
+
+static Bool isRemakeTruckTread(MaterialInfoClass *mat)
+{
+	for (Int i = 0; i < mat->Texture_Count(); i++)
+		if (mat->Peek_Texture(i) && TextureClass::Is_Pbr_Albedo_Name(mat->Peek_Texture(i)->Get_Texture_Name()))
+			return TRUE;
+	return FALSE;
+}
+
+static Bool isRemakeTruckPart(RenderObjClass *part)
+{
+	MaterialInfoClass *mat = part ? part->Get_Material_Info() : NULL;
+	const Bool remake = mat != NULL && isRemakeTruckTread(mat);
+	REF_PTR_RELEASE(mat);
+	return remake;
+}
+
+static void truckPartVertices(RenderObjClass *part, const Matrix3D &toObject, std::vector<Vector3> &out)
+{
+	out.clear();
+	MeshModelClass *mdl = part && part->Class_ID() == RenderObjClass::CLASSID_MESH ? ((MeshClass *)part)->Peek_Model() : NULL;
+	if (mdl == NULL || mdl->Get_Vertex_Count() <= 0)
+		return;
+	Matrix3D m;
+	Matrix3D::Multiply(toObject, part->Get_Transform(), &m);
+	const Vector3 *v = mdl->Get_Vertex_Array();
+	out.resize(mdl->Get_Vertex_Count());
+	for (Int i = 0; i < mdl->Get_Vertex_Count(); ++i)
+		Matrix3D::Transform_Vector(m, v[i], &out[i]);
+}
+
+static Real truckBeltTileLength(RenderObjClass *part, const std::vector<Vector3> &p)
+{
+	MeshModelClass *mdl = ((MeshClass *)part)->Peek_Model();
+	const Vector2 *uv = mdl->Get_UV_Array(0, 0);
+	const TriIndex *tri = mdl->Get_Polygon_Array();
+	if (uv == NULL || tri == NULL || p.empty())
+		return 0.0f;
+	Real zlo = 1e30f, zhi = -1e30f;
+	for (size_t i = 0; i < p.size(); ++i) { zlo = MIN(zlo, p[i].Z); zhi = MAX(zhi, p[i].Z); }
+	std::vector<std::pair<Real, Real> > grads;
+	Real total = 0.0f, topX = 0.0f;
+	for (Int t = 0; t < (Int)mdl->Get_Polygon_Count(); ++t)
+	{
+		const Int a = tri[t].I, b = tri[t].J, c = tri[t].K;
+		const Vector3 e1 = p[b] - p[a], e2 = p[c] - p[a];
+		Vector3 n;
+		Vector3::Cross_Product(e1, e2, &n);
+		const Real n2 = n.Length2();
+		if (n2 < 1e-10f)
+			continue;
+		const Real du1 = uv[b].X - uv[a].X, du2 = uv[c].X - uv[a].X;
+		Vector3 c1, c2;
+		Vector3::Cross_Product(e2, n, &c1);
+		Vector3::Cross_Product(n, e1, &c2);
+		const Vector3 g = (c1 * du1 + c2 * du2) / n2;
+		const Real area = sqrtf(n2);
+		grads.push_back(std::make_pair(g.Length(), area));
+		total += area;
+		if ((p[a].Z + p[b].Z + p[c].Z) / 3.0f > (zlo + zhi) * 0.5f)
+			topX += g.X * area;
+	}
+	if (grads.empty() || total <= 0.0f)
+		return 0.0f;
+	std::sort(grads.begin(), grads.end());
+	Real sum = 0.0f, median = grads.back().first;
+	for (size_t i = 0; i < grads.size(); ++i)
+		if ((sum += grads[i].second) >= total * 0.5f) { median = grads[i].first; break; }
+	if (median < 1e-4f)
+		return 0.0f;
+	return topX < 0.0f ? -1.0f / median : 1.0f / median;
 }
 
 /**Grab pointers to the sub-meshes for each tread*/ 
@@ -434,16 +522,17 @@ void W3DTankTruckDraw::updateTreadObjects(void)
 
 	//Make sure this object has defined a speed for tread scrolling.
 	if (getW3DTankTruckDrawModuleData() && getW3DTankTruckDrawModuleData()->m_treadAnimationRate && robj)
-	{	
+	{
 		for (Int i=0; i < robj->Get_Num_Sub_Objects() && m_treadCount < MAX_TREADS_PER_TANK; i++)
 		{
 			RenderObjClass *subObj=robj->Get_Sub_Object(i);
 			const char *meshName;
 			//Check if subobject name starts with "TREADS".
 			if (subObj && subObj->Class_ID() == RenderObjClass::CLASSID_MESH && subObj->Get_Name()
-				&& ( (meshName=strchr(subObj->Get_Name(),'.') ) != 0 && *(meshName++))
-				&&_strnicmp(meshName,"TREADS", 6) == 0)
-			{	//check if sub-object has the correct material to do texture scrolling.
+				&& ( (meshName=strchr(subObj->Get_Name(),'.') ) != NULL && *(meshName++))
+				&& _strnicmp(meshName,"TREADS", 6) == 0)
+			{
+				//check if sub-object has the correct material to do texture scrolling.
 				MaterialInfoClass *mat=subObj->Get_Material_Info();
 				if (mat)
 				{	for (Int j=0; j<mat->Vertex_Material_Count(); j++)
@@ -457,16 +546,8 @@ void W3DTankTruckDraw::updateTreadObjects(void)
 							m_treads[m_treadCount].m_type = TREAD_MIDDLE;	//default type
 							subObj->Set_User_Data(&m_treads[m_treadCount].m_materialSettings);	//tell W3D about custom material settings
 							m_treads[m_treadCount].m_materialSettings.customUVOffset=Vector2(0,0);
-							//Commented out since on vehicles with wheels, it makes no sense to turn with treads.
-/*							switch (meshName[6])	//check next character after 'TREADS'
-							{
-								case 'L':
-								case 'l':	m_treads[m_treadCount].m_type = TREAD_LEFT;
-										break;
-								case 'R':
-								case 'r':	m_treads[m_treadCount].m_type = TREAD_RIGHT;
-										break;
-							}*/
+							m_treads[m_treadCount].m_tileLength = 0.0f;
+							m_treads[m_treadCount].m_onLeft = FALSE;
 							m_treadCount++;
 						}
 					}
@@ -477,7 +558,164 @@ void W3DTankTruckDraw::updateTreadObjects(void)
 		}
 	}
 
+	updateWheelBones();
+	measureTracks();
 	m_prevRenderObj = robj;
+}
+
+//-------------------------------------------------------------------------------------------------
+/** Road wheels, idlers and sprockets of remake half-tracks: bones WHEELL01..08 and WHEELR01..08. */
+void W3DTankTruckDraw::updateWheelBones()
+{
+	m_wheelCount = 0;
+	RenderObjClass *robj = getRenderObject();
+	static const Bool wheelsOn = !getenv("GENERALS_TANK_WHEELS") || getenv("GENERALS_TANK_WHEELS")[0] != '0';
+	if (robj == NULL || !wheelsOn)
+		return;
+	Matrix3D toObject;
+	robj->Get_Transform().Get_Orthogonal_Inverse(toObject);
+	Real sumY = 0.0f;
+	for (Int side = 0; side < 2; ++side)
+	{
+		for (Int n = 1; n <= 8 && m_wheelCount < MAX_TANK_WHEELS; ++n)
+		{
+			char name[16];
+			snprintf(name, sizeof(name), "WHEEL%c%02d", side == 0 ? 'L' : 'R', n);
+			const Int bone = robj->Get_Bone_Index(name);
+			if (bone <= 0)
+				continue;
+			RenderObjClass *mesh = robj->Get_Num_Sub_Objects_On_Bone(bone) > 0 ? robj->Get_Sub_Object_On_Bone(0, bone) : NULL;
+			if (mesh == NULL)
+				continue;
+			MaterialInfoClass *mat = mesh->Get_Material_Info();
+			const Bool remake = mat != NULL && isRemakeTruckTread(mat);
+			REF_PTR_RELEASE(mat);
+			AABoxClass box;
+			mesh->Get_Obj_Space_Bounding_Box(box);
+			REF_PTR_RELEASE(mesh);
+			if (!remake)
+				continue;
+			Real radius = MAX(box.Extent.X, box.Extent.Z);
+			if (radius < 0.2f || radius > 6.0f)
+				radius = 1.4f;
+			Vector3 p;
+			Matrix3D::Transform_Vector(toObject, robj->Get_Bone_Transform(bone).Get_Translation(), &p);
+			m_wheelBone[m_wheelCount] = bone;
+			m_wheelRadius[m_wheelCount] = radius;
+			m_wheelAngle[m_wheelCount] = 0.0f;
+			m_wheelLeft[m_wheelCount] = p.Y > 0.0f;
+			sumY += fabs(p.Y);
+			++m_wheelCount;
+		}
+	}
+	if (m_wheelCount > 0)
+		m_wheelHalfTrack = MAX(sumY / m_wheelCount, 1.0f);
+}
+
+void W3DTankTruckDraw::measureTracks()
+{
+	RenderObjClass *robj = getRenderObject();
+	static const Bool on = !getenv("GENERALS_TRACK_TRAVEL") || getenv("GENERALS_TRACK_TRAVEL")[0] != '0';
+	static const Bool log = getenv("GENERALS_TRACK_LOG") != NULL && getenv("GENERALS_TRACK_LOG")[0] != '0';
+	if (robj == NULL || !on)
+		return;
+	robj->Get_Bone_Transform(0);
+	Matrix3D toObject;
+	robj->Get_Transform().Get_Orthogonal_Inverse(toObject);
+	std::vector<Vector3> verts, side[2];
+	for (Int i = 0; i < m_treadCount; ++i)
+	{
+		RenderObjClass *part = m_treads[i].m_robj;
+		if (!isRemakeTruckPart(part))
+			continue;
+		truckPartVertices(part, toObject, verts);
+		if (verts.empty())
+			continue;
+		Real y = 0.0f;
+		for (size_t k = 0; k < verts.size(); ++k) y += verts[k].Y;
+		m_treads[i].m_onLeft = y > 0.0f;
+		const Real tile = truckBeltTileLength(part, verts);
+		if (fabs(tile) >= 0.2f && fabs(tile) <= 200.0f)
+			m_treads[i].m_tileLength = tile;
+		std::vector<Vector3> &best = side[m_treads[i].m_onLeft ? 0 : 1];
+		if (verts.size() > best.size())
+			best = verts;
+		if (log)
+			printf("[tracks] %s: belt %s, %s side, tile %.3f units\n", robj->Get_Name(), part->Get_Name(), m_treads[i].m_onLeft ? "left" : "right", m_treads[i].m_tileLength);
+	}
+	if (m_wheelCount == 0 && !side[0].empty() && !side[1].empty())
+	{
+		Real y0 = 0.0f, y1 = 0.0f;
+		for (size_t k = 0; k < side[0].size(); ++k) y0 += side[0][k].Y;
+		for (size_t k = 0; k < side[1].size(); ++k) y1 += side[1][k].Y;
+		m_wheelHalfTrack = MAX((y0 / side[0].size() - y1 / side[1].size()) * 0.5f, 1.0f);
+	}
+	for (Int w = 0; w < m_wheelCount; ++w)
+	{
+		const std::vector<Vector3> &belt = side[m_wheelLeft[w] ? 0 : 1];
+		if (belt.empty())
+			continue;
+		Matrix3D wheelToObject, toWheel;
+		Matrix3D::Multiply(toObject, robj->Get_Bone_Transform(m_wheelBone[w]), &wheelToObject);
+		wheelToObject.Get_Orthogonal_Inverse(toWheel);
+		const Real R = m_wheelRadius[w];
+		Real ylo = 1e30f, yhi = -1e30f;
+		std::vector<Vector3> around;
+		for (size_t k = 0; k < belt.size(); ++k)
+		{
+			Vector3 l;
+			Matrix3D::Transform_Vector(toWheel, belt[k], &l);
+			if (fabs(l.Y) < 4.0f && l.X * l.X + l.Z * l.Z < 1.69f * R * R)
+			{
+				around.push_back(l);
+				ylo = MIN(ylo, l.Y); yhi = MAX(yhi, l.Y);
+			}
+		}
+		Real edge = 1e30f;
+		const Real yc = (ylo + yhi) * 0.5f, hw = (yhi - ylo) * 0.5f;
+		for (size_t k = 0; k < around.size(); ++k)
+			if (fabs(around[k].Y - yc) >= 0.75f * hw)
+				edge = MIN(edge, sqrtf(around[k].X * around[k].X + around[k].Z * around[k].Z));
+		if (edge >= 0.6f * R && edge < 0.98f * R)
+			m_wheelRadius[w] = edge;
+		if (log)
+			printf("[tracks] %s: wheel bone %d, mesh radius %.3f, belt at %.3f, rolls at %.3f\n", robj->Get_Name(), m_wheelBone[w], R,
+				edge < 1e29f ? edge : -1.0f, m_wheelRadius[w]);
+	}
+	if (log)
+		fflush(stdout);
+}
+
+void W3DTankTruckDraw::trackTravel(Object *obj, PhysicsBehavior *physics)
+{
+	Coord3D dir;
+	obj->getUnitDirectionVector2D(dir);
+	const Coord3D *vel = physics->getVelocity();
+	const Real along = vel->x * dir.x + vel->y * dir.y;
+	const Real turn = atan2(m_lastWheelDirection.x * dir.y - m_lastWheelDirection.y * dir.x, m_lastWheelDirection.x * dir.x + m_lastWheelDirection.y * dir.y);
+	m_lastWheelDirection = dir;
+	const Real spin = fabs(turn) < 0.5f ? turn * m_wheelHalfTrack : 0.0f;
+	m_travelLeft = along - spin;
+	m_travelRight = along + spin;
+}
+
+void W3DTankTruckDraw::turnWheels()
+{
+	if (m_wheelCount == 0 || getRenderObject() == NULL)
+		return;
+	for (Int i = 0; i < m_wheelCount; ++i)
+	{
+		const Real travel = m_wheelLeft[i] ? m_travelLeft : m_travelRight;
+		Real angle = m_wheelAngle[i] + travel / m_wheelRadius[i];
+		while (angle > PI) angle -= 2.0f * PI;
+		while (angle < -PI) angle += 2.0f * PI;
+		m_wheelAngle[i] = angle;
+		Matrix3D xf(1);
+		xf.Make_Identity();
+		xf.Rotate_Y(m_wheelAngle[i]);
+		getRenderObject()->Capture_Bone(m_wheelBone[i]);
+		getRenderObject()->Control_Bone(m_wheelBone[i], xf);
+	}
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -705,6 +943,19 @@ void W3DTankTruckDraw::doDrawModule(const Matrix3D* transformMtx)
 	m_treadDebrisLeft->setBurstCountMultiplier( velMult.z );
 	m_treadDebrisRight->setBurstCountMultiplier( velMult.z );
 #endif
+	trackTravel(obj, physics);
+	turnWheels();
+
+	// Remake belts with a measured tile: scrolled by the distance their track ran (as the wheels turn)
+	for (Int i = 0; i < m_treadCount; ++i)
+		if (m_treads[i].m_tileLength != 0.0f)
+		{
+			const Real travel = m_treads[i].m_onLeft ? m_travelLeft : m_travelRight;
+			Real offset_u = m_treads[i].m_materialSettings.customUVOffset.X - travel / m_treads[i].m_tileLength;
+			offset_u = offset_u - WWMath::Floor(offset_u);
+			m_treads[i].m_materialSettings.customUVOffset.Set(offset_u, 0);
+		}
+
 	//Update movement of treads
 	if (m_treadCount)
 	{
@@ -724,13 +975,18 @@ void W3DTankTruckDraw::doDrawModule(const Matrix3D* transformMtx)
 				updateTreadPositions(treadScrollSpeed);
 		}
 		else*/
-		if (physics->isMotive() && physics->getVelocityMagnitude()/maxSpeed >= getW3DTankTruckDrawModuleData()->m_treadDriveSpeedFraction)
+		if (physics->isMotive() && maxSpeed > 0.0f && physics->getVelocityMagnitude()/maxSpeed >= getW3DTankTruckDrawModuleData()->m_treadDriveSpeedFraction)
 		{	//do simple scrolling based only on speed when tank is moving straight at high speed.
 			//we stop scrolling when tank slows down to reduce the appearance of sliding
 			//tread scrolling speed was not directly tied into tank velocity because it looked odd
 			//under certain situations when tank moved sideways.
 			for (Int i=0; i<m_treadCount; i++)
 			{
+				if (pTread->m_tileLength != 0.0f)
+				{
+					pTread++;
+					continue;
+				}
 				offset_u = pTread->m_materialSettings.customUVOffset.X - treadScrollSpeed;
 				// ensure coordinates of offset are in [0, 1] range:
 				offset_u = offset_u - WWMath::Floor(offset_u);
