@@ -224,9 +224,7 @@ Object::Object( const ThingTemplate *tt, const ObjectStatusMaskType &objectStatu
 	m_visionSpiedMask (PLAYERMASK_NONE),
 	m_numTriggerAreasActive(0)
 {
-#if defined(_DEBUG) || defined(_INTERNAL)
 	m_hasDiedAlready = false;
-#endif
 	//Modules have not been created yet!
 	m_modulesReady = false;
 
@@ -4652,6 +4650,11 @@ void Object::loadPostProcess()
 	else
 		m_containedBy = NULL;
 
+	// The death flag is not part of the save. An object saved destroyed or effectively dead
+	// (in its slow death, say) already had its die modules run, and must not run them twice.
+	if (isDestroyed() || isEffectivelyDead())
+		m_hasDiedAlready = true;
+
 }  // end loadPostProcess
 
 //-------------------------------------------------------------------------------------------------
@@ -4787,14 +4790,13 @@ void Object::onCapture( Player *oldOwner, Player *newOwner )
 /// Object level events that need to happen upon game death
 void Object::onDie( DamageInfo *damageInfo )
 {
+	// The first death wins: a die module, or anything else finishing the object, may call back in.
+	if (m_hasDiedAlready)
+		return;
+	m_hasDiedAlready = true;
 
 	checkAndDetonateBoobyTrap(NULL);// Already dying, so no need to handle death case of explosion
 
-#if defined(_DEBUG) || defined(_INTERNAL)
-	DEBUG_ASSERTCRASH(m_hasDiedAlready == false, ("Object::onDie has been called multiple times. This is invalid. jkmcd"));
-	m_hasDiedAlready = true;
-#endif
-	
 	Bool selfInflicted = (damageInfo->in.m_sourceID == getID());
 
 	//

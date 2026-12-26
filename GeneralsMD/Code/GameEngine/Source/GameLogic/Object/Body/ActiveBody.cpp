@@ -357,9 +357,11 @@ void ActiveBody::attemptDamage( DamageInfo *damageInfo )
 	damageInfo->out.m_actualDamageDealt = 0.0f;
 	damageInfo->out.m_actualDamageClipped = 0.0f;
 
-	// we cannot damage again objects that are already dead
+	// An object that is dead or whose death has begun takes no more damage.  One whose health
+	// was driven to zero without its die modules running (a max health or initial health
+	// change) is still living: a hit finishes it instead of leaving an unkillable unit behind.
 	Object* obj = getObject();
-	if( obj->isEffectivelyDead() )
+	if( obj->isDestroyed() || obj->hasDied() )
 		return;
 
 	Object *damager = TheGameLogic->findObjectByID( damageInfo->in.m_sourceID );
@@ -691,8 +693,9 @@ void ActiveBody::attemptDamage( DamageInfo *damageInfo )
 			}
 		}
 
-		// check to see if we died
-		if( m_currentHealth <= 0 && m_prevHealth > 0 )
+		// check to see if we died.  (An object whose health reached zero outside combat was
+		// not yet given to its die modules: this hit does it.)
+		if( m_currentHealth <= 0 && !obj->hasDied() )
 		{
 			// Give our killer credit for killing us, if there is one.
 			if( damager )
@@ -929,6 +932,7 @@ void ActiveBody::attemptHealing( DamageInfo *damageInfo )
 //-------------------------------------------------------------------------------------------------
 void ActiveBody::setInitialHealth(Int initialPercent)
 {
+	const Real healthBefore = m_currentHealth;
 
 	// save the current health as the previous health
 	m_prevHealth = m_currentHealth;
@@ -939,6 +943,11 @@ void ActiveBody::setInitialHealth(Int initialPercent)
 	// change the health to the requested percentage.
 	internalChangeHealth(newHealth - m_currentHealth);
 
+	// During map or save loading the world is not ready for a death and the load restores the
+	// state anyway; anywhere else, hitting zero this way kills the object like any other death.
+	if( TheGameLogic && !TheGameLogic->isLoadingMap() && !TheGameLogic->isLoadingSave() )
+		runDeathIfHealthDepleted( healthBefore );
+
 } 
 
 //-------------------------------------------------------------------------------------------------
@@ -947,6 +956,7 @@ void ActiveBody::setInitialHealth(Int initialPercent)
 //-------------------------------------------------------------------------------------------------
 void ActiveBody::setMaxHealth( Real maxHealth, MaxHealthChangeType healthChangeType )
 {
+	const Real healthBefore = m_currentHealth;
 	Real prevMaxHealth = m_maxHealth;
 	m_maxHealth = maxHealth;
 	m_initialHealth = maxHealth;
@@ -996,7 +1006,33 @@ void ActiveBody::setMaxHealth( Real maxHealth, MaxHealthChangeType healthChangeT
 		internalChangeHealth( maxHealth - m_currentHealth );
 	}
 
+	// Losing the last of our health to a max health change kills us like any other death.
+	if( TheGameLogic && !TheGameLogic->isLoadingMap() && !TheGameLogic->isLoadingSave() )
+		runDeathIfHealthDepleted( healthBefore );
+
 } 
+
+//-------------------------------------------------------------------------------------------------
+/** A health change outside combat took the last of our health (a max health or initial
+	* health change, see setMaxHealth/setInitialHealth).  The object is as dead as one a hit
+	* killed, and its die modules have to run: internalChangeHealth alone would only mark it
+	* effectively dead, leaving a unit that keeps acting and cannot be damaged. */
+//-------------------------------------------------------------------------------------------------
+void ActiveBody::runDeathIfHealthDepleted( Real healthBefore )
+{
+	if( healthBefore > 0.0f && m_currentHealth <= 0.0f )
+	{
+		Object* obj = getObject();
+		if( obj && !obj->isDestroyed() && !obj->hasDied() )
+		{
+			DamageInfo damageInfo;
+			damageInfo.in.m_damageType = DAMAGE_UNRESISTABLE;
+			damageInfo.in.m_deathType = DEATH_NORMAL;
+			damageInfo.in.m_amount = healthBefore;
+			obj->onDie( &damageInfo );
+		}
+	}
+}
 
 // ------------------------------------------------------------------------------------------------
 /** Given the current damage state of the object, evaluate the visual model conditions

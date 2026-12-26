@@ -1144,6 +1144,19 @@ UpdateSleepTime AIUpdateInterface::update( void )
 
 	m_completedWaypoint = NULL; // Reset so state machine update can set it if we just completed the path.
 
+	// An object whose health is zero but whose death has not begun (a script, a map property or
+	// an upgrade changed its health) must not keep driving or fighting.  Its state machine is
+	// left alone and it stops: if something heals it back above zero, it simply carries on.
+	// Normal deaths do not come here - a die module marks the AI dead (isAiInDeadState), and the
+	// dead state below handles them as before.
+	if (getObject()->isEffectivelyDead() && !isAiInDeadState())
+	{
+		setLocomotorGoalNone();
+		destroyPath();
+		m_isInUpdate = FALSE;
+		return UPDATE_SLEEP_NONE;
+	}
+
 	// assume we can sleep forever, unless the state machine (or turret, etc) demand otherwise
 	UpdateSleepTime subMachineSleep = UPDATE_SLEEP_FOREVER;
 
@@ -3683,7 +3696,7 @@ UpdateSleepTime AIUpdateInterface::doLocomotor( void )
 	{
 		m_curLocomotor->setPhysicsOptions(getObject());
 
-		if (isAiInDeadState() && !m_curLocomotor->getLocomotorWorksWhenDead())
+		if ((isAiInDeadState() || getObject()->isEffectivelyDead()) && !m_curLocomotor->getLocomotorWorksWhenDead())
 		{
 			// now it's over, I'm dead, and I haven't done anything that I want,
 			// or, I'm still alive, and there's nothing I want to do

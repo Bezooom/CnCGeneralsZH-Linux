@@ -411,6 +411,7 @@ public:
 	Bool getHealthBoxDimensions(Real &healthBoxHeight, Real &healthBoxWidth) const;
 
 	inline Bool isEffectivelyDead() const { return (m_privateStatus & EFFECTIVELY_DEAD) != 0; }
+	inline Bool hasDied() const { return m_hasDiedAlready; }		///< onDie has run: the die modules have been told
 	void setEffectivelyDead(Bool dead);
 
 	void markSingleUseCommandUsed() { m_singleUseCommandUsed = true; }
@@ -842,9 +843,7 @@ private:
 	// --------- BYTE-SIZED THINGS GO HERE
 	Bool													m_isSelectable;
 	Bool													m_modulesReady;
-#if defined(_DEBUG) || defined(_INTERNAL)
-	Bool													m_hasDiedAlready;
-#endif
+	Bool													m_hasDiedAlready;			///< onDie has run (not part of the save; restored in loadPostProcess)
 	UnsignedByte									m_scriptStatus;					///< status as set by scripting, corresponds to ORed ObjectScriptStatusBits
 	UnsignedByte									m_privateStatus;					///< status bits that are never directly accessible to outside world
 	Byte													m_numTriggerAreasActive;

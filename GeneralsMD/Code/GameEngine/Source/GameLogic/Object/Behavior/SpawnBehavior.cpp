@@ -1008,9 +1008,12 @@ void SpawnBehavior::computeAggregateStates(void)
 
 	// HEALTH BOX POSITION *****************************
 	// pick a centered, average spot to draw the health box 
-	avgSpawnPos.scale(1.0f / spawnCount);
-	avgSpawnPos.sub(obj->getPosition());
-	obj->setHealthBoxOffset(avgSpawnPos);
+	if ( spawnCount )
+	{
+		avgSpawnPos.scale(1.0f / spawnCount);
+		avgSpawnPos.sub(obj->getPosition());
+		obj->setHealthBoxOffset(avgSpawnPos);
+	}
 
 
 
@@ -1021,10 +1024,18 @@ void SpawnBehavior::computeAggregateStates(void)
 		avgHealthMax /= spawnCount;
 		Real perfectTotalHealth = avgHealthMax * spawnCountMax;
 		Real actualHealth  = acrHealth / perfectTotalHealth;
-		obj->getBodyModule()->setInitialHealth(100.0f * actualHealth);
+		// Round up and keep at least one percent: a live mob with a sliver of health left must not
+		// report zero (setInitialHealth takes whole percents, and zero would mark it dead).
+		Int healthPercent = (Int)ceil(100.0f * actualHealth);
+		if (healthPercent < 1)
+			healthPercent = 1;
+		obj->getBodyModule()->setInitialHealth(healthPercent);
 	}
-	else
+	else if ( m_spawnCount != NONE_SPAWNED_YET )
 	{
+		// No spawns left (or orphaned): the nexus is dead without them, as onSpawnDeath puts it.
+		// A nexus that has never spawned one yet keeps its health: zeroing it would mark it
+		// effectively dead before its first update makes any.
 		obj->getBodyModule()->setInitialHealth(0);// I been sick <
 	}
 

@@ -129,9 +129,9 @@ public:
 	virtual void onSubdualChange( Bool isNowSubdued );///< Override this if you want a totally different effect than DISABLED_SUBDUED
 
 protected:
-
 	void validateArmorAndDamageFX() const;
 	void doDamageFX( const DamageInfo *damageInfo );
+	void runDeathIfHealthDepleted( Real healthBefore );		///< health reached zero outside combat: run the die modules
 
 	void createParticleSystems( const AsciiString &boneBaseName, 
 															const ParticleSystemTemplate *systemTemplate,
