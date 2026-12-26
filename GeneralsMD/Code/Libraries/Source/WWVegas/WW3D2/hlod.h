@@ -274,9 +274,11 @@ protected:
 	int								Select_Mesh_Lod(const RenderInfoClass & rinfo);
 	int								MeshStepCount = 0;		// steps of the part with the most steps (0: no such parts)
 	float								MeshStep[2] = { 0.0f, 0.0f };		// left side (and everything else), right side (parts named TREADSR*)
+public:
 	int								Get_Mesh_Step_Count() const			{ return MeshStepCount; }
 	void								Set_Mesh_Step(int side, float links)	{ MeshStep[side & 1] = links; }
 	float								Get_Mesh_Step(int side) const			{ return MeshStep[side & 1]; }
+protected:
 
 	// Additional Models, these models have been linked to one of the bones in this
 	// model.  They are all always rendered.  They can be HLODs themselves in order

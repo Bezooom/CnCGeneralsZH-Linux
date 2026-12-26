@@ -52,6 +52,9 @@
 #include "WW3D2/part_emt.h"
 #endif
 
+class PhysicsBehavior;
+class Object;
+
 //-------------------------------------------------------------------------------------------------
 class W3DTankDrawModuleData : public W3DModelDrawModuleData
 {
@@ -96,18 +99,39 @@ protected:
 	RenderObjClass *m_prevRenderObj;
 
 	enum TreadType { TREAD_LEFT, TREAD_RIGHT, TREAD_MIDDLE };	//types of treads for different vehicles
-	enum {MAX_TREADS_PER_TANK=4};
+	enum {MAX_TREADS_PER_TANK=16};	// remake belts: up to four belts at three levels of detail (the Overlord)
 
 	struct TreadObjectInfo
 	{
 		RenderObjClass	*m_robj;	///<sub-object for tread
 		TreadType	m_type;			///<kind of tread
 		RenderObjClass::Material_Override m_materialSettings;	///<used to set current uv scroll amount.
+		Real m_tileLength;		///< remake belt: length along the belt of one U unit of its texture (0: scrolled the 2003 way)
+		Bool m_onLeft;			///< remake belt: on the +Y side of the model
 	};
 
 	TreadObjectInfo m_treads[MAX_TREADS_PER_TANK];
 	Int m_treadCount;
 	Coord3D m_lastDirection;		///< orientation of tank last time it was drawn.
+	Coord3D m_lastStepDirection = { 1.0f, 0.0f, 0.0f };		///< the same for tracks of modelled links (remake assets)
+
+	// Road wheels, idlers and sprockets of remake tanks (nodes WHEELL01..08 / WHEELR01..08, pivot on the axle, axle along local Y): they
+	// turn with the travel of their track (docs/REMAKE_ASSETS.md, "Tracks").
+	enum { MAX_TANK_WHEELS = 16 };
+	Int m_wheelBone[MAX_TANK_WHEELS];
+	Real m_wheelRadius[MAX_TANK_WHEELS];
+	Real m_wheelAngle[MAX_TANK_WHEELS];
+	Bool m_wheelLeft[MAX_TANK_WHEELS];		///< on the +Y side of the model (the left of a vehicle looking along +X)
+	Int m_wheelCount = 0;
+	Real m_wheelHalfTrack = 7.0f;		///< half the distance between the two tracks (from the wheels' positions)
+	Coord3D m_lastWheelDirection = { 1.0f, 0.0f, 0.0f };
+	Real m_travelLeft = 0.0f, m_travelRight = 0.0f;		///< travel of the left / right track in the last logic frame (world units, + forward)
+	Real m_linkPitch = 0.0f;		///< tracks of modelled links: length of one link (0: stepped the fixed way)
+	Bool m_stepSlot0Left = TRUE;		///< tracks of modelled links: the HLOD's step slot 0 (parts not named TREADSR*) is the +Y track
+	void updateWheelBones();
+	void measureTracks();
+	void trackTravel(Object *obj, PhysicsBehavior *physics);
+	void turnWheels();
 
 	void createEmitters( void );					///< Create particle effects.
 	void tossEmitters( void );					///< Create particle effects.
