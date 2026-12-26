@@ -785,7 +785,14 @@ AsciiString AudioEventRTS::generateFilenamePrefix( AudioType audioTypeToPlay, Bo
 	retStr.concat("\\");
 
 	if (localized) {
-		retStr.concat(GetRegistryLanguage());
+		// The Russian localization ships its own speech and sounds; the voice
+		// language follows the text language even though the registry stays
+		// English on the Linux build.
+		if (TheGlobalData && TheGlobalData->m_textLanguage == TEXT_LANGUAGE_RUSSIAN) {
+			retStr.concat("Russian");
+		} else {
+			retStr.concat(GetRegistryLanguage());
+		}
 		retStr.concat("\\");
 	}
 
@@ -815,7 +822,8 @@ void AudioEventRTS::adjustForLocalization(AsciiString &strToAdjust)
 	// try the localized version first so that we're guarenteed to get it
 	// even if the generic data directory holds a version of the file
 	AsciiString localizedFilePath = generateFilenamePrefix(m_eventInfo->m_soundType, TRUE);
-	AsciiString filename = str;
+	// reverseFind points at the separator; the prefix already ends in one
+	AsciiString filename = str + 1;
 	localizedFilePath.concat(filename);
 
 	if (TheFileSystem->doesFileExist(localizedFilePath.str())) {

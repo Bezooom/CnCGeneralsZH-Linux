@@ -26,6 +26,10 @@ AGENTS.md
 *.iso
 C&C Generals*/
 
+# Generated remake soundtrack (ACE Music Flash, see Data/INI/Music.ini). The global
+# ignore file hides every *.mp3; these four tracked masters are the exception.
+!GeneralsMD/Code/Data/Audio/Tracks/*.mp3
+
 # Game data. The player's Zero Hour install is never committed: no .big archive, no map, no
 # model, no texture from the retail game belongs in this repository or in a release.
 **/Run/*.big

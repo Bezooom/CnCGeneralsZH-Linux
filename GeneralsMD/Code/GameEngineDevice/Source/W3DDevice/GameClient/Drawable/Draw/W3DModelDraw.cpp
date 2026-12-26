@@ -1149,11 +1149,24 @@ void W3DModelDrawModuleData::resolveRemakeStates() const
 	if (base == NULL || !isRemakeModel(base->m_modelName))
 		return;
 
+	// A remake pack has the intact and damaged models, not the death, rubble or toppled
+	// ones.  Substituting the intact model there left killed units and buildings standing
+	// as if nothing had happened, so those states keep their original models and animations.
+	ModelConditionFlags deathConditions = MAKE_MODELCONDITION_MASK5(
+		MODELCONDITION_DYING, MODELCONDITION_RUBBLE, MODELCONDITION_TOPPLED,
+		MODELCONDITION_FRONTCRUSHED, MODELCONDITION_BACKCRUSHED);
+	deathConditions.set(MODELCONDITION_POST_COLLAPSE);
+	deathConditions.set(MODELCONDITION_BURNED);
 	std::vector<const ModelConditionInfo*> source(m_conditionStates.size(), NULL);
 	for (size_t i = 0; i < m_conditionStates.size(); ++i)
 	{
 		const ModelConditionInfo& state = m_conditionStates[i];
 		if (state.m_modelName.isEmpty() || state.m_conditionsYesVec.empty() || isRemakeModel(state.m_modelName))
+			continue;
+		Bool deathState = FALSE;
+		for (size_t c = 0; c < state.m_conditionsYesVec.size() && !deathState; ++c)
+			deathState = state.m_conditionsYesVec[c].testForAny(deathConditions);
+		if (deathState)
 			continue;
 		ModelConditionFlags day = state.m_conditionsYesVec[0];
 		day.set(MODELCONDITION_NIGHT, 0);

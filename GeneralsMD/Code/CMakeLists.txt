@@ -1076,6 +1076,10 @@ add_custom_command(TARGET generals POST_BUILD
   COMMAND "${CMAKE_COMMAND}" -E copy_directory
           "${CMAKE_CURRENT_SOURCE_DIR}/Data/Russian"
           "${CMAKE_CURRENT_SOURCE_DIR}/../Run/Data/Russian"
+  # Generated remake soundtrack tracks, loose files beat MusicZH.big.
+  COMMAND "${CMAKE_COMMAND}" -E copy_directory
+          "${CMAKE_CURRENT_SOURCE_DIR}/Data/Audio/Tracks"
+          "${CMAKE_CURRENT_SOURCE_DIR}/../Run/Data/Audio/Tracks"
   # The startup splash.  WinMain loads it from a loose file next to the exe, so
   # the fork's own artwork is a tracked master here rather than a hand-made file
   # in gitignored Run/.

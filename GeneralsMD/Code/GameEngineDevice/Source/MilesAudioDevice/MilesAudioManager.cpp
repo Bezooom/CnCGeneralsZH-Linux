@@ -764,6 +764,8 @@ void MilesAudioManager::playAudioEvent( AudioEventRTS *event, Bool requestStop )
 			if (stream) {
 				if (info->m_soundType == AT_Music) {
 					DEBUG_LOG(("MILES: music stream started '%s'\n", fileToPlay.str()));
+				} else {
+					DEBUG_LOG(("MILES: speech stream started '%s'\n", fileToPlay.str()));
 				}
 				if ((info->m_soundType == AT_Streaming) && event->getUninterruptable()) {
 					setDisallowSpeech(TRUE);
