@@ -1080,6 +1080,10 @@ add_custom_command(TARGET generals POST_BUILD
   COMMAND "${CMAKE_COMMAND}" -E copy_directory
           "${CMAKE_CURRENT_SOURCE_DIR}/Data/Audio/Tracks"
           "${CMAKE_CURRENT_SOURCE_DIR}/../Run/Data/Audio/Tracks"
+  # Russian unit voices generated with Qwen TTS to fill the gaps in the community pack.
+  COMMAND "${CMAKE_COMMAND}" -E copy_directory
+          "${CMAKE_CURRENT_SOURCE_DIR}/Data/Audio/Sounds/Russian"
+          "${CMAKE_CURRENT_SOURCE_DIR}/../Run/Data/Audio/Sounds/Russian"
   # The startup splash.  WinMain loads it from a loose file next to the exe, so
   # the fork's own artwork is a tracked master here rather than a hand-made file
   # in gitignored Run/.
