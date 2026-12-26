@@ -63,6 +63,8 @@
 #endif
 #include "WW3D2/mesh.h"
 #include "WW3D2/meshmdl.h"
+#include "WW3D2/matinfo.h"
+#include "WW3D2/texture.h"
 #include "Lib/BaseType.h"
 #include "W3DDevice/GameClient/W3DGranny.h"
 #if defined(_WIN32)
@@ -683,6 +685,22 @@ class W3DShadowGeometry : public RefCountClass, public	HashableClass
   
 #define MAX_SHADOW_VOLUME_VERTS 16384
 
+// Remake assets (meshes textured with a "<set>_alb" base colour, docs/REMAKE_ASSETS.md) are far too detailed for CPU built stencil
+// shadow volumes and are drawn by the native renderer, which shadows everything from its shadow map: they get no shadow geometry.
+static Bool isRemakeMesh(MeshClass *mesh)
+{
+	Bool remake = FALSE;
+	MaterialInfoClass *material = mesh ? mesh->Get_Material_Info() : NULL;
+	if (material)
+	{
+		for (Int i = 0; i < material->Texture_Count() && !remake; i++)
+			if (material->Peek_Texture(i) && TextureClass::Is_Pbr_Albedo_Name(material->Peek_Texture(i)->Get_Texture_Name()))
+				remake = TRUE;
+		REF_PTR_RELEASE(material);
+	}
+	return remake;
+}
+
 Int W3DShadowGeometry::initFromHLOD(RenderObjClass *robj)
 {
 	HLodClass *hlod=(HLodClass *)robj;
@@ -705,6 +723,9 @@ Int W3DShadowGeometry::initFromHLOD(RenderObjClass *robj)
 
 			geomMesh->m_mesh = (MeshClass *)hlod->Peek_Lod_Model(top,i);
 			geomMesh->m_meshRobjIndex=i;
+
+			if (isRemakeMesh(geomMesh->m_mesh))
+				return FALSE;
 
 //			if (!geomMesh->m_mesh->Peek_Model()->Get_Flag(MeshGeometryClass::CAST_SHADOW))
 //				continue; // CNC3 (gth) Only cast shadows from meshes with the shadow flag ENABLED!
@@ -938,6 +959,8 @@ Int W3DShadowGeometry::initFromMesh(RenderObjClass *robj)
 
 	geomMesh->m_mesh = (MeshClass *)robj;
 	geomMesh->m_meshRobjIndex = -1;	//robj is the mesh so no index needed.
+	if (isRemakeMesh(geomMesh->m_mesh))
+		return FALSE;
 	if (((geomMesh->m_mesh->Is_Alpha() || geomMesh->m_mesh->Is_Translucent()) && !geomMesh->m_mesh->Peek_Model()->Get_Flag(MeshGeometryClass::CAST_SHADOW)))
 		return FALSE; //transparent meshes that don't have forced shadows will not cast volumetric shadows
 

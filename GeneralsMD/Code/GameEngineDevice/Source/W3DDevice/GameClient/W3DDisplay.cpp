@@ -4065,9 +4065,24 @@ static IDirect3DSurface9 *captureBackBuffer(void)
 #endif
 }
 
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+extern bool VkGfx_NativeActive();
+extern void VkGfx_RequestScreenshot(const char *path);
+#endif
+
 ///Save Screen Capture to a file - deferred to the end of the next rendered frame
 void W3DDisplay::takeScreenShot(void)
 {
+#if defined(PLATFORM_LINUX) || defined(__linux__) || defined(_UNIX)
+	if (VkGfx_NativeActive())
+	{
+		static Int shotNumber = 1;
+		char pathname[1024];
+		snprintf(pathname, sizeof(pathname), "%sScreenshots\\shot%03d.bmp", TheGlobalData->getPath_UserData().str(), shotNumber++);
+		VkGfx_RequestScreenshot(pathname);
+		return;
+	}
+#endif
 	s_screenShotPending = TRUE;
 }
 

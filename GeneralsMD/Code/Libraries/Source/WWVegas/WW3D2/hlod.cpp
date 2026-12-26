@@ -133,6 +133,7 @@
 #include "chunkio.h"
 #include "predlod.h"
 #include "rinfo.h"
+#include "camera.h"
 #include <string.h>
 #include <win.h>
 #include "sphere.h"
@@ -1248,6 +1249,9 @@ HLodClass & HLodClass::operator = (const HLodClass & that)
 		Free();
 		Animatable3DObjClass::operator = (that);
 		BoundingBoxIndex = that.BoundingBoxIndex;
+		MeshLodMax = that.MeshLodMax;
+		MeshLod = -1;
+		MeshStepCount = that.MeshStepCount;
 
 		LodCount = that.LodCount;
 		WWASSERT(LodCount >= 1);
@@ -2143,6 +2147,52 @@ int HLodClass::Get_Num_Polys(void) const
  * HISTORY:                                                                                    *
  *   1/26/00    gth : Created.                                                                 *
  *=============================================================================================*/
+// level of a sub object named "NAME~1" / "NAME~2#3": the digit after the tilde, 0 for the full detail part
+static int Mesh_Lod_Tag(const char * name)
+{
+	const char * tilde = name ? strrchr(name, '~') : NULL;
+	return (tilde && tilde[1] >= '1' && tilde[1] <= '9') ? tilde[1] - '0' : 0;
+}
+
+// step of a sub object named "NAME@2" / "NAME@2#3": the digit after the at sign, 0 for the part itself
+static int Mesh_Step_Tag(const char * name)
+{
+	const char * at = name ? strrchr(name, '@') : NULL;
+	return (at && at[1] >= '1' && at[1] <= '9') ? at[1] - '0' : 0;
+}
+
+// Which level of detail of a remake model to draw: by how many pixels one world unit covers at the model's distance. The default gameplay
+// camera shows about 4 pixels per unit at 1080p (8 at 2160p) and keeps full detail: the lower levels of the first assets are visibly
+// plainer there. The first lower level takes over when the camera is pulled back to its limit or the window is small, the second one
+// beyond that (replays, cinematic cameras). GENERALS_LOD=0/1/2 forces a level, GENERALS_LOD_SCALE scales the limits.
+int HLodClass::Select_Mesh_Lod(const RenderInfoClass & rinfo)
+{
+	static const int forced = getenv("GENERALS_LOD") ? atoi(getenv("GENERALS_LOD")) : -1;
+	static const float scale = getenv("GENERALS_LOD_SCALE") ? (float)atof(getenv("GENERALS_LOD_SCALE")) : 1.0f;
+	if (forced >= 0) {
+		MeshLod = MIN(forced, MeshLodMax);
+		return MeshLod;
+	}
+	Vector2 vmin, vmax, pmin, pmax;
+	rinfo.Camera.Get_View_Plane(vmin, vmax);
+	rinfo.Camera.Get_Viewport(pmin, pmax);
+	int w = 0, h = 0, bits = 0;
+	bool windowed = false;
+	WW3D::Get_Render_Target_Resolution(w, h, bits, windowed);
+	const float distance = (Get_Bounding_Sphere().Center - rinfo.Camera.Get_Position()).Length();
+	const float extent = (vmax.Y - vmin.Y) * MAX(distance, 1.0f);
+	const float pixels_per_unit = extent > 0.0f ? (pmax.Y - pmin.Y) * (float)h / extent : 1000.0f;
+	const float limit[2] = { 3.2f * scale, 1.6f * scale };		// below limit[0]: level 1, below limit[1]: level 2
+	int level = pixels_per_unit >= limit[0] ? 0 : (pixels_per_unit >= limit[1] ? 1 : 2);
+	if (MeshLod >= 0 && level != MeshLod) {
+		// a change needs a margin, so a model at a limit does not flip back and forth while the camera drifts
+		const float margin = level < MeshLod ? 1.08f : 1.0f / 1.08f;
+		level = pixels_per_unit >= limit[0] * margin ? 0 : (pixels_per_unit >= limit[1] * margin ? 1 : 2);
+	}
+	MeshLod = MIN(level, MeshLodMax);
+	return MeshLod;
+}
+
 void HLodClass::Render(RenderInfoClass & rinfo)
 {
 	int i;
@@ -2153,6 +2203,47 @@ void HLodClass::Render(RenderInfoClass & rinfo)
 
 	Animatable3DObjClass::Render(rinfo);
 
+	if (MeshLodMax > 0 || MeshStepCount > 0) {
+		// one level of every part: its own, or the lowest it has when the wanted one is missing (parts without levels are always drawn)
+		const int level = MeshLodMax > 0 ? Select_Mesh_Lod(rinfo) : 0;
+		unsigned char bone_max[256], bone_steps[256];
+		memset(bone_max, 0, sizeof(bone_max));
+		memset(bone_steps, 0, sizeof(bone_steps));
+		const int count = Lod[CurLod].Count();
+		for (i = 0; i < count; i++) {
+			const char * name = Lod[CurLod][i].Model->Get_Name();
+			const int tag = Mesh_Lod_Tag(name);
+			const int bone = Lod[CurLod][i].BoneIndex & 255;
+			if (tag > bone_max[bone]) bone_max[bone] = (unsigned char)tag;
+			// the steps of a track exist at full detail only
+			if (MeshStepCount > 0 && tag == 0 && Mesh_Step_Tag(name) >= bone_steps[bone]) bone_steps[bone] = (unsigned char)(Mesh_Step_Tag(name) + 1);
+		}
+		int drawn = 0;
+		for (i = 0; i < count; i++) {
+			RenderObjClass * model = Lod[CurLod][i].Model;
+			const int bone = Lod[CurLod][i].BoneIndex & 255;
+			const int wanted = MIN(level, (int)bone_max[bone]);
+			const char * name = model->Get_Name();
+			if (Mesh_Lod_Tag(name) != wanted || model->Class_ID() == CLASSID_OBBOX)
+				continue;
+			if (wanted == 0 && bone_steps[bone] > 1) {
+				const char * part = strchr(name, '.');
+				const int side = (part && _strnicmp(part + 1, "TREADSR", 7) == 0) ? 1 : 0;
+				const float links = MeshStep[side] - floorf(MeshStep[side]);
+				const int step = MIN((int)(links * (float)bone_steps[bone]), (int)bone_steps[bone] - 1);
+				if (Mesh_Step_Tag(name) != step)
+					continue;
+			}
+			model->Render(rinfo);
+			++drawn;
+		}
+		static const bool trace = getenv("GENERALS_LOD_TRACE") != NULL;		// development: one line whenever a model changes its level
+		if (trace && level != MeshLodTraced) {
+			MeshLodTraced = level;
+			printf("[lod] %s: level %d of %d, %d of %d meshes drawn\n", Get_Name(), level, MeshLodMax, drawn, count);
+			fflush(stdout);
+		}
+	} else
 	for (i = 0; i < Lod[CurLod].Count(); i++) {
 		if (Lod[CurLod][i].Model->Class_ID() != CLASSID_OBBOX)	///We have no use for these - MW
 			Lod[CurLod][i].Model->Render(rinfo);
@@ -3539,6 +3630,9 @@ void HLodClass::Add_Lod_Model(int lod, RenderObjClass * robj, int boneindex)
 		newnode.Model->Notify_Added(Scene);
 	}
 	Lod[lod].Add(newnode);
+	MeshLodMax = MAX(MeshLodMax, Mesh_Lod_Tag(robj->Get_Name()));
+	if (Mesh_Step_Tag(robj->Get_Name()) > 0)
+		MeshStepCount = MAX(MeshStepCount, Mesh_Step_Tag(robj->Get_Name()) + 1);
 }
 
 

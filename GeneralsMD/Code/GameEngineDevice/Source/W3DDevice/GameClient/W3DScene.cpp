@@ -55,6 +55,7 @@
 #include "W3DDevice/GameClient/W3DStatusCircle.h"
 #include "W3DDevice/GameClient/W3DCustomScene.h"
 #include "W3DDevice/GameClient/W3DShroud.h"
+#include "W3DDevice/GameClient/W3DRemakeFx.h"
 #include "WW3D2/camera.h"
 #include "WW3D2/dx8renderer.h"
 #include "WW3D2/sortingrenderer.h"
@@ -889,6 +890,10 @@ void RTS3DScene::Flush(RenderInfoClass & rinfo)
 		DoShadows(rinfo, false);	//draw all non-stencil shadows (decals) since they fall under other objects.
 	TheDX8MeshRenderer.Flush();	//draw all non-translucent objects.
 
+	// remake effects: decals lie on the ground under everything that is drawn see-through later
+	if (m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE)
+		W3DRemakeFx::drawDecals(rinfo.Camera);
+
 	//draw all non-translucent objects which were separated because they are hidden and need custom rendering.
 #ifdef USE_NON_STENCIL_OCCLUSION
 	flushOccludedObjects(rinfo);
@@ -927,7 +932,16 @@ void RTS3DScene::Flush(RenderInfoClass & rinfo)
 		if (m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE)
 			DoParticles(rinfo);	//queue up particles for rendering.
 
+		// remake effects: flipbooks and sprites of the running effects are submitted first and sorted together with the game's own particles
+		// while those are drawn (each particle draw first draws the remake quads behind it); what is nearer than all of them is drawn last
+		const Bool remakeFx = m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE;
+		if (remakeFx)
+			W3DRemakeFx::submitEffects(rinfo.Camera);
+
 		SortingRendererClass::Flush();	//draw sorted translucent polys like particles.
+
+		if (remakeFx)
+			W3DRemakeFx::finishEffects();
 #ifdef DEBUG_LOGGING
 		QueryPerformanceCounter( (LARGE_INTEGER *)&tTranslucentEnd );
 		TheTranslucentMS += sceneElapsedMS( tTranslucentStart, tTranslucentEnd );
@@ -1168,6 +1182,8 @@ void RTS3DScene::Customized_Render( RenderInfoClass &rinfo )
 			VkGfx_AddDynamicLight(where, color, pDyna->Get_Attenuation_Range());
 		}
 	}
+	// remake effects (W3DRemakeFx.cpp): the running effects are advanced and throw their lights
+	W3DRemakeFx::beginScene();
 
 	RenderObjClass *terrainObject=NULL,*robj;
 	m_translucentObjectsCount = 0;	//start of new frame so no translucent objects

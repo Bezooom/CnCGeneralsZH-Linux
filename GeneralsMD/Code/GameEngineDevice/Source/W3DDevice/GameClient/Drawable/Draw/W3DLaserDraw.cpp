@@ -38,6 +38,7 @@
 #include "GameClient/Drawable.h"
 #include "GameClient/GameClient.h"
 #include "GameClient/RayEffect.h"
+#include "GameClient/RemakeFx.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/TerrainLogic.h"
@@ -283,6 +284,10 @@ void W3DLaserDraw::doDrawModule(const Matrix3D* transformMtx)
 		DEBUG_ASSERTCRASH( 0, ("W3DLaserDraw::doDrawModule() expects its owner drawable %s to have a ClientUpdate = LaserUpdate module.", draw->getTemplate()->getName().str() ));
 		return;
 	}
+
+	// remake effects: a beam that an effect of a mod pack draws (the Particle Cannon) keeps its ribbons hidden
+	if (RemakeFxHooks::instance().beamBound && RemakeFxHooks::instance().beamBound(draw->getTemplate()->getName().str()))
+		return;
 
 	//If the update has moved the laser, it requires a reset of the laser.
 	if (update->isDirty() || m_selfDirty)

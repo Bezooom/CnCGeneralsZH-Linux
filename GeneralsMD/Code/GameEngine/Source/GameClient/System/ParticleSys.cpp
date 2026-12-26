@@ -45,6 +45,7 @@
 #include "GameClient/GameClient.h"
 #include "GameClient/InGameUI.h"
 #include "GameClient/ParticleSys.h"
+#include "GameClient/RemakeFx.h"
 #include "GameClient/Shadow.h"
 
 #include "GameLogic/GameLogic.h"
@@ -2223,6 +2224,8 @@ Bool ParticleSystem::updateEmission( Int localPlayerIndex, Bool *keepSystem )
 
 
 	//
+	m_remakeHidden = isShrouded;
+
 	// Generate new particles if the system hasn't been 'stopped' or 'destroyed'
 	// If we are a slave system, do not generate particles ourselves - our master will force us to
 	//
@@ -2230,7 +2233,7 @@ Bool ParticleSystem::updateEmission( Int localPlayerIndex, Bool *keepSystem )
 	{
 		if (m_isForever || (m_isForever == false && m_systemLifetimeLeft > 0))
 		{
-			if (!isShrouded && m_isStopped == false && m_masterSystem == NULL)
+			if (!isShrouded && m_isStopped == false && m_masterSystem == NULL && !m_remakeReplaced)
 			{
 				if (m_burstDelayLeft == 0)
 				{
@@ -3568,7 +3571,33 @@ ParticleSystem *ParticleSystemManager::createParticleSystem( const ParticleSyste
 
 	m_uniqueSystemID = (ParticleSystemID)((UnsignedInt)m_uniqueSystemID + 1);
 	ParticleSystem *sys = newInstance(ParticleSystem)( sysTemplate, m_uniqueSystemID, createSlaves );
+	// Remake effects bound by system name (docs/REMAKE_EFFECTS.md): the system stays (its owner keeps, moves and ends it) but emits
+	// nothing; the effect runtime plays the bound recipe at its emitter while it lives
+	const RemakeFxHooks &hooks = RemakeFxHooks::instance();
+	if (sys && hooks.systemLookup)
+	{
+		const Int binding = hooks.systemLookup(sysTemplate->getName().str());
+		if (binding >= 0)
+		{
+			sys->setRemakeReplaced(TRUE);
+			if (hooks.systemCreated)
+				hooks.systemCreated(binding, (UnsignedInt)sys->getSystemID());
+		}
+	}
 	return sys;
+}
+
+// ------------------------------------------------------------------------------------------------
+/// a particle system bound to a remake effect, for the effect runtime (GameClient/RemakeFx.h)
+// ------------------------------------------------------------------------------------------------
+Bool RemakeFxSystemState(UnsignedInt systemID, Coord3D *position, Bool *emitting)
+{
+	ParticleSystem *sys = TheParticleSystemManager ? TheParticleSystemManager->findParticleSystem((ParticleSystemID)systemID) : NULL;
+	if (sys == NULL || sys->isDestroyed())
+		return FALSE;
+	sys->getEmitterPosition(position);
+	*emitting = !sys->isStopped() && !sys->isRemakeHidden();
+	return TRUE;
 }
 
 // ------------------------------------------------------------------------------------------------

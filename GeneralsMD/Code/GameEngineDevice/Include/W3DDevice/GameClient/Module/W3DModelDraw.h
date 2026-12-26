@@ -312,6 +312,7 @@ public:
 	mutable Bool											m_attachToDrawableBoneOffsetValid;
 #endif
 	mutable Byte											m_validated;
+	mutable Bool											m_remakeResolved;				///< resolveRemakeStates() has run
 
   Bool                              m_particlesAttachedToAnimatedBones;
 
@@ -321,6 +322,7 @@ public:
 	W3DModelDrawModuleData();
 	~W3DModelDrawModuleData();
 	void validateStuffForTimeAndWeather(const Drawable* draw, Bool night, Bool snowy) const;
+	void resolveRemakeStates() const;			///< states that name an original model file follow the remake model of the module, if it has one
 	static void buildFieldParse(MultiIniFieldParse& p);
  	AsciiString getBestModelNameForWB(const ModelConditionFlags& c) const;
 	const ModelConditionInfo* findBestInfo(const ModelConditionFlags& c) const;
@@ -449,6 +451,7 @@ protected:
 	void handleClientTurretPositioning();
 	void handleClientRecoil();
 	void recalcBonesForClientParticleSystems();
+	void addRemakeHulkSmoke();		///< a remade wreck (KindOf HULK) smokes on its SMOKE bones (client only)
 	void stopClientParticleSystems();
 	void doHideShowSubObjs(const std::vector<ModelConditionInfo::HideShowSubObjInfo>* vec);
 	virtual void adjustTransformMtx(Matrix3D& mtx) const;
@@ -506,6 +509,25 @@ private:
 	WeaponRecoilInfoVec						m_weaponRecoilInfoVec[WEAPONSLOT_COUNT];
 	Bool													m_needRecalcBoneParticleSystems;
 	Bool													m_fullyObscuredByShroud;
+
+	// landing gear of remake aircraft (sub object GEAR01, see updateLandingGear)
+	RenderObjClass*								m_gearModel = NULL;		///< the render object that was looked at (not owned)
+	Bool													m_hasGear = false;
+	Bool													m_gearDrawn = false;			///< the gear was drawn last frame, at m_gearDrawnZ
+	Real													m_gearDrop = 0.0f;				///< lowest point of the gear below the model's origin (negative), 0 = not measured yet
+	Real													m_gearLift = 0.0f;
+	Real													m_gearDrawnZ = 0.0f;
+	void updateLandingGear(Matrix3D& mtx);
+	// blinking lights of remake models (parts named BLINK..., see updateBlinkers)
+	struct BlinkPart
+	{
+		RenderObjClass *part;		///< not owned: a part of m_blinkModel
+		Int period, on, phase;		///< logic frames
+		Bool shownByUs;
+	};
+	std::vector<BlinkPart>				m_blinkParts;
+	RenderObjClass*								m_blinkModel = NULL;		///< the render object that was looked at (not owned)
+	void updateBlinkers();
 	Bool													m_shadowEnabled;	///< cached state of shadow.  Used to determine if shadows should be enabled via options screen.
 	Bool													m_hasModelShadow;	///< this drawable's shape is being cast by the tree buffer, so it wants no decal of its own
 	RenderObjClass*								m_renderObject;										///< W3D Render object for this drawable

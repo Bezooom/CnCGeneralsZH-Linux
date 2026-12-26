@@ -31,6 +31,7 @@
 #include "PreRTS.h"	// This must go first in EVERY cpp file int the GameEngine
 
 #include "GameClient/FXList.h"
+#include "GameClient/RemakeFx.h"
 
 #include "Common/DrawModule.h"
 #include "Common/GameAudio.h"
@@ -324,6 +325,8 @@ public:
 		m_color.red = m_color.green = m_color.blue = 0;
 	}
 
+	virtual UnsignedInt getRemakeKind() const { return RemakeFxHooks::REPLACES_LIGHT; }
+
 	virtual void doFXObj(const Object* primary, const Object* /*secondary*/) const
 	{
 		if (primary)
@@ -389,6 +392,8 @@ public:
 	{
 	}
 
+	virtual UnsignedInt getRemakeKind() const { return RemakeFxHooks::REPLACES_SHAKE; }
+
 	virtual void doFXPos(const Coord3D *primary, const Matrix3D* /*primaryMtx*/, const Real /*primarySpeed*/, const Coord3D * /*secondary*/, const Real /*overrideRadius*/ ) const
 	{
 		if (primary)
@@ -446,6 +451,8 @@ public:
 	TerrainScorchFXNugget() : m_scorch(-1), m_radius(0)
 	{
 	}
+
+	virtual UnsignedInt getRemakeKind() const { return RemakeFxHooks::REPLACES_SCORCH; }
 
 	virtual void doFXPos(const Coord3D *primary, const Matrix3D* /*primaryMtx*/, const Real /*primarySpeed*/, const Coord3D * /*secondary*/, const Real /*overrideRadius*/ ) const
 	{
@@ -522,6 +529,9 @@ public:
 		m_useCallersRadius = FALSE;
 		m_rotateX = m_rotateY = m_rotateZ = 0;
 	}
+
+	virtual UnsignedInt getRemakeKind() const { return RemakeFxHooks::REPLACES_PARTICLES; }
+	virtual const char *getRemakeSystemName() const { return m_name.str(); }
 
 	virtual void doFXPos(const Coord3D *primary, const Matrix3D* primaryMtx, const Real /*primarySpeed*/, const Coord3D * /*secondary*/, const Real overrideRadius ) const
 	{
@@ -782,8 +792,34 @@ static const FieldParse TheFXListFieldParse[] =
 };
 
 //-------------------------------------------------------------------------------------------------
-FXList::FXList()
+FXList::FXList() : m_remakeBinding(-2)
 {
+}
+
+//-------------------------------------------------------------------------------------------------
+UnsignedInt FXList::playRemake(const Coord3D *primary, const Matrix3D *primaryMtx, Real overrideRadius) const
+{
+	const RemakeFxHooks &hooks = RemakeFxHooks::instance();
+	if (!primary || !hooks.lookup || !hooks.play || m_remakeBinding == -1)
+		return 0;
+	if (m_remakeBinding == -2)
+		m_remakeBinding = m_name.isEmpty() ? -1 : hooks.lookup(m_name.str());
+	if (m_remakeBinding < 0)
+		return 0;
+	return hooks.play(m_remakeBinding, primary, primaryMtx, overrideRadius);
+}
+
+//-------------------------------------------------------------------------------------------------
+Bool FXList::remakeSkips(const FXNugget *nugget, UnsignedInt replaced) const
+{
+	if (!(nugget->getRemakeKind() & replaced))
+		return FALSE;
+	// a particle system the binding keeps (the casings of a machine gun) plays although the recipe replaces the particles
+	const RemakeFxHooks &hooks = RemakeFxHooks::instance();
+	const char *system = nugget->getRemakeSystemName();
+	if (system && hooks.keepsSystem && m_remakeBinding >= 0 && hooks.keepsSystem(m_remakeBinding, system))
+		return FALSE;
+	return TRUE;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -809,8 +845,13 @@ void FXList::doFXPos(const Coord3D *primary, const Matrix3D* primaryMtx, const R
 	if (ThePartitionManager->getShroudStatusForPlayer(ThePlayerList->getLocalPlayer()->getPlayerIndex(), primary) != CELLSHROUD_CLEAR)
 		return;
 
+	// a remake effect recipe bound to this list stands in for its particle systems (and its light, scorch mark, shake: what the recipe has)
+	const UnsignedInt replaced = playRemake(primary, primaryMtx, overrideRadius);
+
 	for (FXNuggetList::const_iterator it = m_nuggets.begin(); it != m_nuggets.end(); ++it)
 	{
+		if (remakeSkips(*it, replaced))
+			continue;
 		(*it)->doFXPos(primary, primaryMtx, primarySpeed, secondary, overrideRadius);
 	}
 }
@@ -821,8 +862,12 @@ void FXList::doFXObj(const Object* primary, const Object* secondary) const
 	if (primary && primary->getShroudedStatus(ThePlayerList->getLocalPlayer()->getPlayerIndex()) > OBJECTSHROUD_PARTIAL_CLEAR)
 		return;	//the primary object is fogged or shrouded so don't bother with the effect.
 
+	const UnsignedInt replaced = primary ? playRemake(primary->getPosition(), primary->getTransformMatrix(), 0.0f) : 0;
+
 	for (FXNuggetList::const_iterator it = m_nuggets.begin(); it != m_nuggets.end(); ++it)
 	{
+		if (remakeSkips(*it, replaced))
+			continue;
 
 		// HERE THE PRIMARY IS THE GUY RECEIVING THE FX, AND SECONDARY MIGHT BE THE GUY DEALING IT
 		(*it)->doFXObj(primary, secondary);
@@ -868,6 +913,8 @@ const FXList *FXListStore::findFXList(const char* name) const
 	NameKeyType key = TheNameKeyGenerator->nameToKey(c);
 	FXList& fxl = TheFXListStore->m_fxmap[key];
 	fxl.clear();
+	fxl.m_name = c;
+	fxl.m_remakeBinding = -2;
 	ini->initFromINI(&fxl, TheFXListFieldParse);
 }
 

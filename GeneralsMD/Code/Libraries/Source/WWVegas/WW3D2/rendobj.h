@@ -455,6 +455,15 @@ public:
 	const float						Get_ObjectScale( void ) const { return ObjectScale; };
  	void							Set_ObjectColor(unsigned int color) { ObjectColor=color;}	//the color that was used to modify the asset for player team color (for Generals). -MW
 	const unsigned int				Get_ObjectColor( void ) const { return ObjectColor; };
+	// Remake assets: snow lies on buildings, not on what drives or flies (set by the draw module of a unit; kept on the top level object)
+	void							Set_No_Snow(bool on) { NoSnow = on; }
+	bool							Get_No_Snow() const { return NoSnow; }
+	// Remake buildings under construction: horizontal clip plane (world Z) instead of sliding up through the ground
+	void							Set_Construct_Clip(bool on, float maxZ = 0.0f, float minZ = -1e9f, float band = 0.0f) { ConstructClip = on; ConstructMaxZ = maxZ; ConstructMinZ = minZ; ConstructBand = band; }
+	bool							Get_Construct_Clip() const { return ConstructClip; }
+	float							Get_Construct_MaxZ() const { return ConstructMaxZ; }
+	float							Get_Construct_MinZ() const { return ConstructMinZ; }
+	float							Get_Construct_Band() const { return ConstructBand; }
 
    virtual int						Get_Sort_Level(void) const													{ return 0; /* SORT_LEVEL_NONE */ }
    virtual void					Set_Sort_Level(int level)													{ }
@@ -549,6 +558,11 @@ protected:
 	Matrix3D							Transform;
  	float						ObjectScale;					//user applied scaling factor inside Transform matrix.
 	unsigned int				ObjectColor;					//user applied coloring to the asset/prototype used to make this robj. - For Generals -MW
+	bool							NoSnow = false;
+	bool							ConstructClip = false;
+	float							ConstructMaxZ = 0.0f;
+	float							ConstructMinZ = -1e9f;
+	float							ConstructBand = 0.0f;
 	mutable SphereClass			CachedBoundingSphere;
 	mutable AABoxClass			CachedBoundingBox;
 	float								NativeScreenSize;		// The screen size at which the object was designed to be viewed (used in texture resizing).

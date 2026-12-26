@@ -687,6 +687,14 @@ public:
 	void setVelocityMultiplier( const Coord3D *value ) { m_velCoeff = *value; }	///< set the velocity multiplier coefficient
 	const Coord3D *getVelocityMultiplier( void ) { return &m_velCoeff; }					///< get the velocity multiplier coefficient
 
+	// Remake effects (GameClient/RemakeFx.h): a system whose template is bound to a remake recipe emits no particles of its own; the
+	// recipe is played at its emitter instead
+	void setRemakeReplaced( Bool b ) { m_remakeReplaced = b; }
+	Bool isRemakeReplaced() const { return m_remakeReplaced; }
+	Bool isRemakeHidden() const { return m_remakeHidden; }
+	Bool isStopped() const { return m_isStopped; }
+	void getEmitterPosition( Coord3D *pos ) const { pos->x = m_transform.Get_X_Translation(); pos->y = m_transform.Get_Y_Translation(); pos->z = m_transform.Get_Z_Translation(); }	///< world position of the emitter (as of the last update)
+
 	void setBurstCountMultiplier( Real value ) { m_countCoeff = value; }
 	Real getBurstCountMultiplier( void ) { return m_countCoeff; }
 
@@ -851,6 +859,8 @@ protected:
 	Bool							m_isIdentity;													///< if true, the matrix can be ignored
 	Bool							m_isForever;													///< System has infinite lifetime
 	Bool							m_isStopped;													///< if stopped, do not emit particles
+	Bool							m_remakeReplaced = FALSE;										///< a remake effect plays in place of this system's particles
+	Bool							m_remakeHidden = FALSE;										///< what it is attached to was hidden by the shroud at its last update
 	Bool							m_isDestroyed;												///< are we destroyed and waiting for particles to die
 	Bool							m_isFirstPos;													///< true if this system hasn't been drawn before.
 	Bool							m_isSaveable;													///< true if this system should be saved/loaded

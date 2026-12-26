@@ -42,6 +42,8 @@
 #include "Common/crc.h"
 #endif
 #include "Common/CRCDebug.h"
+#include "Common/file.h"
+#include "Common/FileSystem.h"
 #include "Common/GameState.h"
 #include "Common/GlobalData.h"
 #include "Common/PerfTimer.h"
@@ -66,6 +68,7 @@
 #include "W3DDevice/GameClient/Module/W3DModelDraw.h"
 #include "W3DDevice/GameClient/W3DAssetManager.h"
 #include "W3DDevice/GameClient/W3DDisplay.h"
+#include "W3DDevice/GameClient/W3DRemakeFx.h"
 #include "W3DDevice/GameClient/W3DScene.h"
 #include "W3DDevice/GameClient/W3DShadow.h"
 #include "W3DDevice/GameClient/BaseHeightMap.h"
@@ -97,6 +100,11 @@
 #include "WW3D2/meshmdl.h"
 #endif
 #include "Common/BitFlagsIO.h"
+#include "WW3D2/matinfo.h"
+#include "WW3D2/texture.h"
+#include <algorithm>
+#include <map>
+#include <string>
 
 #ifdef _INTERNAL
 // for occasional debugging...
@@ -1047,8 +1055,192 @@ void ModelConditionInfo::clear()
 }
 
 //-------------------------------------------------------------------------------------------------
+// Remake assets (docs/REMAKE_ASSETS.md). A model file is a remake model when one of its meshes binds a texture named "<set>_alb":
+// that is the name the converter writes and the name the renderer shades physically based. The file is looked at once per name.
+static Bool isRemakeModel(const AsciiString& modelName)
+{
+	if (modelName.isEmpty())
+		return FALSE;
+	static std::map<std::string, Bool> s_known;
+	std::string key(modelName.str());
+	for (size_t i = 0; i < key.size(); ++i)
+		key[i] = (char)tolower((unsigned char)key[i]);
+	std::map<std::string, Bool>::const_iterator known = s_known.find(key);
+	if (known != s_known.end())
+		return known->second;
+	Bool remake = FALSE;
+	char path[_MAX_PATH];
+	snprintf(path, sizeof(path), "Art\\W3D\\%s.W3D", modelName.str());
+	if (TheFileSystem != NULL)
+	{
+		if (File *file = TheFileSystem->openFile(path, File::READ | File::BINARY))
+		{
+			const Int size = file->size();
+			char *bytes = file->readEntireAndClose();		// closes and deletes the file object
+			if (bytes != NULL)
+			{
+				for (Int i = 0; i + 5 <= size && !remake; ++i)
+					if (bytes[i] == '_' && (bytes[i + 4] == '.' || bytes[i + 4] == 0) && _strnicmp(bytes + i, "_alb", 4) == 0)
+						remake = TRUE;
+				delete [] bytes;
+			}
+		}
+	}
+	s_known[key] = remake;
+	return remake;
+}
+
+//-------------------------------------------------------------------------------------------------
+// The game data names one model file per condition state (night, snow, damaged, really damaged, rubble and their combinations). A remake
+// asset delivers the intact model and, when it has one, a damaged model; night comes from its emissive map and snow from the shader.
+// So where the default state of a draw module is a remake model, every state that still names an original file gets the model and the
+// animations of the nearest state that is a remake model: the same state by day without snow, then the damaged state, then the intact
+// one. Its own particle systems, hidden parts and weapon bones stay. Nothing here depends on the asset.
+// A remake model is one file with its own hierarchy and animation (both named after the file, "<FILE>.<FILE>"). Where the 2003 art split a
+// model into mesh, skeleton and animation files (the Chinook's cargo net: model AVChinook_A1MSH, animation AVChinook_A1SK.AVChinook_A1),
+// the INI names an animation of another hierarchy, whose channels would land on the wrong bones of the remake file. Such a state plays
+// the remake file's own animation instead (same frames, same mode). Only with a remake pack loaded; stock data is never looked at.
+static void useOwnRemakeAnimations(ModelConditionInfo& state)
+{
+	static Int s_pack = -1;
+	if (s_pack < 0)
+		s_pack = (TheFileSystem != NULL && TheFileSystem->doesFileExist("Data\\Remake\\pack.txt")) ? 1 : 0;
+	if (s_pack == 0 || state.m_modelName.isEmpty() || state.m_animations.empty() || W3DDisplay::m_assetManager == NULL)
+		return;
+	const std::string model(state.m_modelName.str());
+	Bool foreign = FALSE;
+	for (size_t a = 0; a < state.m_animations.size() && !foreign; ++a)
+	{
+		const std::string name(state.m_animations[a].getName().str());
+		const size_t dot = name.find('.');
+		foreign = dot != std::string::npos && _stricmp(name.substr(0, dot).c_str(), model.c_str()) != 0;
+	}
+	if (!foreign || !isRemakeModel(state.m_modelName))
+		return;
+	AsciiString own;
+	own.format("%s.%s", model.c_str(), model.c_str());
+	HAnimClass* anim = W3DDisplay::m_assetManager->Get_HAnim(own.str());
+	if (anim == NULL)
+		return;
+	REF_PTR_RELEASE(anim);
+	for (size_t a = 0; a < state.m_animations.size(); ++a)
+	{
+		const W3DAnimationInfo& old = state.m_animations[a];
+		const std::string name(old.getName().str());
+		const size_t dot = name.find('.');
+		if (dot == std::string::npos || _stricmp(name.substr(0, dot).c_str(), model.c_str()) == 0)
+			continue;
+		DEBUG_LOG(("remake: model %s plays its own animation %s for %s", model.c_str(), own.str(), name.c_str()));
+		state.m_animations[a] = W3DAnimationInfo(own, old.isIdleAnim(), old.getDistanceCovered());
+	}
+}
+
+void W3DModelDrawModuleData::resolveRemakeStates() const
+{
+	if (m_remakeResolved)
+		return;
+	m_remakeResolved = TRUE;
+	for (size_t i = 0; i < m_conditionStates.size(); ++i)
+		useOwnRemakeAnimations(m_conditionStates[i]);
+	for (TransitionMap::iterator t = m_transitionMap.begin(); t != m_transitionMap.end(); ++t)
+		useOwnRemakeAnimations(t->second);
+	ModelConditionFlags none;
+	const ModelConditionInfo* base = findBestInfo(none);
+	if (base == NULL || !isRemakeModel(base->m_modelName))
+		return;
+
+	std::vector<const ModelConditionInfo*> source(m_conditionStates.size(), NULL);
+	for (size_t i = 0; i < m_conditionStates.size(); ++i)
+	{
+		const ModelConditionInfo& state = m_conditionStates[i];
+		if (state.m_modelName.isEmpty() || state.m_conditionsYesVec.empty() || isRemakeModel(state.m_modelName))
+			continue;
+		ModelConditionFlags day = state.m_conditionsYesVec[0];
+		day.set(MODELCONDITION_NIGHT, 0);
+		day.set(MODELCONDITION_SNOW, 0);
+		ModelConditionFlags damaged = day;
+		if (damaged.test(MODELCONDITION_REALLY_DAMAGED) || damaged.test(MODELCONDITION_RUBBLE))
+		{
+			damaged.set(MODELCONDITION_REALLY_DAMAGED, 0);
+			damaged.set(MODELCONDITION_RUBBLE, 0);
+			damaged.set(MODELCONDITION_DAMAGED, 1);
+		}
+		ModelConditionFlags intact = damaged;
+		intact.set(MODELCONDITION_DAMAGED, 0);
+		const ModelConditionFlags* tries[3] = { &day, &damaged, &intact };
+		for (Int t = 0; t < 3 && source[i] == NULL; ++t)
+		{
+			const ModelConditionInfo* candidate = findBestInfo(*tries[t]);
+			if (candidate != NULL && candidate != &state && isRemakeModel(candidate->m_modelName))
+				source[i] = candidate;
+		}
+		if (source[i] == NULL)
+			source[i] = base;
+	}
+	// all sources are states that keep their own model, so the order of the replacements does not matter
+	for (size_t i = 0; i < m_conditionStates.size(); ++i)
+	{
+		if (source[i] == NULL)
+			continue;
+		ModelConditionInfo& state = m_conditionStates[i];
+		const ModelConditionInfo& from = *source[i];
+		DEBUG_LOG(("remake: state of model %s uses %s", state.m_modelName.str(), from.m_modelName.str()));
+		state.m_modelName = from.m_modelName;
+		state.m_animations = from.m_animations;
+		state.m_mode = from.m_mode;
+		state.m_flags = from.m_flags;
+		state.m_animMinSpeedFactor = from.m_animMinSpeedFactor;
+		state.m_animMaxSpeedFactor = from.m_animMaxSpeedFactor;
+		state.m_validStuff = 0;
+	}
+}
+
+//-------------------------------------------------------------------------------------------------
+// The effect bones a state asks for (ParticleSysBone = Fire01 ...) were placed on the original model of that state. A remake model that
+// stands in for it may carry them under other numbers or not at all: then the effect goes to a bone of the same family (SMOKE*, FIRE*,
+// SPARK*, ...), picked by the number in the name, or to any effect bone, instead of the middle of the floor.
+static Int findRemakeEffectBone(RenderObjClass* robj, const AsciiString& boneName)
+{
+	if (robj == NULL || boneName.isEmpty())
+		return 0;
+	std::string want(boneName.str());
+	for (size_t i = 0; i < want.size(); ++i)
+		want[i] = (char)toupper((unsigned char)want[i]);
+	size_t letters = want.size();
+	while (letters > 0 && isdigit((unsigned char)want[letters - 1]))
+		--letters;
+	const Int number = letters < want.size() ? atoi(want.c_str() + letters) : 1;
+	std::string family = want.substr(0, letters);
+	if (family.size() > 4 && family[family.size() - 1] == 'S')
+		family.erase(family.size() - 1);		// SPARKS01 and SPARK01, FIRES01 and FIRE01 are one family
+	static const char *const kEffectFamilies[] = { "SMOKE", "FIRE", "SPARK" };
+	std::vector<std::pair<std::string, Int> > same, any;
+	const Int count = robj->Get_Num_Bones();
+	for (Int i = 1; i < count; ++i)
+	{
+		const char *name = robj->Get_Bone_Name(i);
+		if (name == NULL)
+			continue;
+		std::string upper(name);
+		for (size_t k = 0; k < upper.size(); ++k)
+			upper[k] = (char)toupper((unsigned char)upper[k]);
+		if (!family.empty() && upper.compare(0, family.size(), family) == 0)
+			same.push_back(std::make_pair(upper, i));
+		for (size_t f = 0; f < ARRAY_SIZE(kEffectFamilies); ++f)
+			if (upper.compare(0, strlen(kEffectFamilies[f]), kEffectFamilies[f]) == 0)
+				any.push_back(std::make_pair(upper, i));
+	}
+	std::vector<std::pair<std::string, Int> >& from = same.empty() ? any : same;
+	if (from.empty())
+		return 0;
+	std::sort(from.begin(), from.end());
+	return from[(size_t)(number > 0 ? number - 1 : 0) % from.size()].second;
+}
+
+//-------------------------------------------------------------------------------------------------
 W3DModelDrawModuleData::W3DModelDrawModuleData() : 
 	m_validated(0),
+	m_remakeResolved(false),
 	m_okToChangeModelColor(false),
   m_particlesAttachedToAnimatedBones(false),
 	m_animationsRequirePower(true),
@@ -1078,6 +1270,8 @@ W3DModelDrawModuleData::W3DModelDrawModuleData() :
 //-------------------------------------------------------------------------------------------------
 void W3DModelDrawModuleData::validateStuffForTimeAndWeather(const Drawable* draw, Bool night, Bool snowy) const
 {
+	resolveRemakeStates();
+
 	if (!isValidTimeToCalcLogicStuff())
 		return;
 
@@ -1153,6 +1347,7 @@ W3DModelDrawModuleData::~W3DModelDrawModuleData()
 //-------------------------------------------------------------------------------------------------
 void W3DModelDrawModuleData::preloadAssets( TimeOfDay timeOfDay, Real scale ) const
 {
+	resolveRemakeStates();
 
 	for( ModelConditionVector::iterator it = m_conditionStates.begin(); 
 			 it != m_conditionStates.end(); 
@@ -1772,6 +1967,8 @@ W3DModelDraw::W3DModelDraw(Thing *thing, const ModuleData* moduleData) : DrawMod
 	m_needRecalcBoneParticleSystems = false;
 	m_fullyObscuredByShroud = false;
 
+	getW3DModelDrawModuleData()->resolveRemakeStates();
+
 	// only validate the current time-of-day and weather conditions by default.
 	getW3DModelDrawModuleData()->validateStuffForTimeAndWeather(getDrawable(), 
 											TheGlobalData->m_timeOfDay == TIME_OF_DAY_NIGHT, 
@@ -2236,6 +2433,8 @@ void W3DModelDraw::adjustTransformMtx(Matrix3D& mtx) const
 	}
 #endif
 
+	static const Bool constructClipOn = !getenv("GENERALS_CONSTRUCT_CLIP") || getenv("GENERALS_CONSTRUCT_CLIP")[0] != '0';
+	Bool clipApplied = FALSE;
 	if (m_curState->m_flags & (1<<ADJUST_HEIGHT_BY_CONSTRUCTION_PERCENT))
 	{
 		const Object *obj = getDrawable()->getObject();
@@ -2244,11 +2443,40 @@ void W3DModelDraw::adjustTransformMtx(Matrix3D& mtx) const
 			Real pct = obj->getConstructionPercent();
 			if (pct >= 0.0f)
 			{
-				Real height = obj->getGeometryInfo().getMaxHeightAbovePosition();
-				mtx.Translate_Z(-height + (height * pct / 100.0f));
+				if (constructClipOn && m_renderObject && isRemakeModel(m_curState->m_modelName))
+				{
+					if (pct < 99.9f)
+					{
+						// Keep the remake building in place inside its scaffolding and reveal it bottom-up with a horizontal clip plane
+						// over its real bounding height (not GeometryHeight, which is shorter than tall roofs and masts).
+						AABoxClass box;
+						m_renderObject->Get_Obj_Space_Bounding_Box(box);
+						Real modelHeight = box.Center.Z + box.Extent.Z;
+						const Real geomHeight = obj->getGeometryInfo().getMaxHeightAbovePosition();
+						if (modelHeight < geomHeight) modelHeight = geomHeight;
+						if (modelHeight < 5.0f) modelHeight = 5.0f;
+						const Real groundZ = mtx.Get_Z_Translation();
+						const Real frac = MIN(1.0f, MAX(0.0f, pct / 100.0f));
+						const Real clipMaxZ = (pct <= 0.01f) ? (groundZ - 0.1f) : (groundZ + frac * (modelHeight + 0.5f));
+						// Hide flat ground pads / yard aprons (below ~1.5 units) until ~10% built so they do not pop out around the fence early.
+						const Real clipMinZ = (pct < 10.0f) ? (groundZ + 1.5f) : -1e9f;
+						// Bare-concrete / primer band just below the active construction cut, tapering out as the building finishes.
+						const Real bandBase = MIN(3.5f, MAX(0.8f, modelHeight * 0.10f));
+						const Real band = (pct < 98.0f) ? bandBase * MIN(1.0f, MAX(0.0f, (100.0f - pct) / 10.0f)) : 0.0f;
+						m_renderObject->Set_Construct_Clip(true, clipMaxZ, clipMinZ, band);
+						clipApplied = TRUE;
+					}
+				}
+				else
+				{
+					Real height = obj->getGeometryInfo().getMaxHeightAbovePosition();
+					mtx.Translate_Z(-height + (height * pct / 100.0f));
+				}
 			}
 		}
 	}
+	if (!clipApplied && m_renderObject && m_renderObject->Get_Construct_Clip())
+		m_renderObject->Set_Construct_Clip(false);
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -2311,7 +2539,9 @@ void W3DModelDraw::doDrawModule(const Matrix3D* transformMtx)
 	{
 		Matrix3D mtx = *transformMtx;
 		adjustTransformMtx(mtx);
+		updateLandingGear(mtx);
 		m_renderObject->Set_Transform(mtx);
+		updateBlinkers();
 	}
 
 	handleClientTurretPositioning();
@@ -2554,6 +2784,208 @@ void ModelConditionInfo::WeaponBarrelInfo::setMuzzleFlashHidden(RenderObjClass *
 }
 
 //-------------------------------------------------------------------------------------------------
+//-------------------------------------------------------------------------------------------------
+// tools/remake_asset.py writes more than one mesh for a part: NAME, NAME#2, NAME#3 ... where it had to cut a mesh with more vertices than
+// a 16 bit index reaches, and NAME~1, NAME~2 (and their # pieces) for its lower levels of detail, all on the bone of NAME. The game data
+// only knows NAME, so the other meshes on that bone are hidden and shown with it.
+static Bool isRemakePart(RenderObjClass *part)
+{
+	MaterialInfoClass *mat = part ? part->Get_Material_Info() : NULL;
+	Bool remake = FALSE;
+	for (Int i = 0; mat != NULL && i < mat->Texture_Count() && !remake; ++i)
+		remake = mat->Peek_Texture(i) && TextureClass::Is_Pbr_Albedo_Name(mat->Peek_Texture(i)->Get_Texture_Name());
+	REF_PTR_RELEASE(mat);
+	return remake;
+}
+
+static void hideShowSplitParts(RenderObjClass *robj, const AsciiString &name, Bool hide)
+{
+	if (robj->Class_ID() != RenderObjClass::CLASSID_HLOD)
+		return;
+	// Remake helicopters carry real blades BLADESnn beside the blur disc PROPSnn the game data knows (the Chinook): the blades are hidden
+	// and shown with their disc (the INI hides the discs when the helicopter crashes, RUBBLE SPECIAL_DAMAGED). Only remake blades.
+	if (_strnicmp(name.str(), "PROPS", 5) == 0 && isdigit((unsigned char)name.str()[5]))
+	{
+		AsciiString blades;
+		blades.format("BLADES%s", name.str() + 5);
+		if (RenderObjClass *b = robj->Get_Sub_Object_By_Name(blades.str()))
+		{
+			if (isRemakePart(b))
+			{
+				b->Set_Hidden(hide);
+				hideShowSplitParts(robj, blades, hide);
+			}
+			b->Release_Ref();
+		}
+	}
+	Int nameIndex = -1;
+	RenderObjClass *named = robj->Get_Sub_Object_By_Name(name.str(), &nameIndex);
+	if (!named)
+		return;
+	named->Release_Ref();
+	HLodClass *hlod = static_cast<HLodClass *>(robj);
+	const Int count = hlod->Get_Lod_Model_Count(0);
+	if (nameIndex < 0 || nameIndex >= count)
+		return;
+	const Int bone = hlod->Get_Lod_Model_Bone(0, nameIndex);
+	for (Int i = 0; i < count; ++i)
+	{
+		if (i == nameIndex || hlod->Get_Lod_Model_Bone(0, i) != bone)
+			continue;
+		RenderObjClass *sub = hlod->Peek_Lod_Model(0, i);
+		const char *subName = sub ? sub->Get_Name() : NULL;
+		if (subName && (strchr(subName, '#') || strchr(subName, '~') || strchr(subName, '@')))		// cut pieces, lower levels, steps of a track
+			sub->Set_Hidden(hide);
+	}
+}
+
+//-------------------------------------------------------------------------------------------------
+// A 2003 skin "<X>-SKN" (the GLA Technical's gunner UITech-SKN, hidden by the INI while the truck dies) can be remade as rigid parts, one
+// mesh per bone, named after the bones of the biped ("UITECH PELVIS", "UITECH L FOREAR", ...): the INI cannot list those names (they
+// contain spaces), so hiding or showing the skin's name hides or shows every mesh named "<X> <bone>". Returns whether there was one.
+static Bool hideShowSkinAlias(RenderObjClass *robj, const AsciiString &name, Bool hide)
+{
+	const char *n = name.str();
+	const size_t len = strlen(n);
+	if (len < 5 || _stricmp(n + len - 4, "-SKN") != 0 || robj->Class_ID() != RenderObjClass::CLASSID_HLOD)
+		return false;
+	const size_t prefix = len - 4;
+	HLodClass *hlod = static_cast<HLodClass *>(robj);
+	Bool found = false;
+	for (Int lod = 0; lod < hlod->Get_Lod_Count(); ++lod)
+	{
+		const Int count = hlod->Get_Lod_Model_Count(lod);
+		for (Int i = 0; i < count; ++i)
+		{
+			RenderObjClass *sub = hlod->Peek_Lod_Model(lod, i);
+			const char *full = sub ? sub->Get_Name() : NULL;
+			if (!full)
+				continue;
+			const char *dot = strchr(full, '.');
+			const char *mesh = dot ? dot + 1 : full;
+			if (_strnicmp(mesh, n, prefix) == 0 && mesh[prefix] == ' ')
+			{
+				sub->Set_Hidden(hide);
+				found = true;
+			}
+		}
+	}
+	return found;
+}
+
+//-------------------------------------------------------------------------------------------------
+// Remake aircraft (docs/REMAKE_ASSETS.md) carry their landing gear as a sub object GEAR01 that the game data does not know: the 2003 jets
+// have none and park on their bellies. It is shown while the aircraft is on the ground and hidden in the air, and while it is shown the
+// model is lifted so that the wheels, not the belly, stand on the runway.
+void W3DModelDraw::updateLandingGear(Matrix3D& mtx)
+{
+	if (m_gearModel != m_renderObject)
+	{
+		// a new render object: does it have gear?
+		m_gearModel = m_renderObject;
+		// (also the place where a unit's model is told that the snow of a snow map does not settle on it: it drives or flies)
+		if (m_renderObject)
+			m_renderObject->Set_No_Snow(!getDrawable()->isKindOf(KINDOF_STRUCTURE));
+		m_gearDrop = 0.0f;
+		m_gearLift = 0.0f;
+		m_hasGear = false;
+		if (m_renderObject)
+		{
+			RenderObjClass *gear = m_renderObject->Get_Sub_Object_By_Name("GEAR01");
+			m_hasGear = gear != NULL;
+			if (gear != NULL)
+				gear->Release_Ref();
+		}
+	}
+	if (!m_hasGear || !m_renderObject)
+		return;
+	const Object *obj = getDrawable()->getObject();
+	RenderObjClass *gear = m_renderObject->Get_Sub_Object_By_Name("GEAR01");
+	if (gear == NULL)
+		return;
+	const Real height = obj != NULL ? obj->getHeightAboveTerrain() : 0.0f;
+	const Bool down = obj == NULL || (!obj->isAirborneTarget() && height < 12.0f);
+	if (gear->Is_Hidden() != (down ? 0 : 1) || m_gearDrop == 0.0f)
+	{
+		gear->Set_Hidden(!down);
+		hideShowSplitParts(m_renderObject, "GEAR01", !down);
+	}
+	if (down)
+	{
+		// how far the wheels reach below the model's origin: from the gear's bounding box as it was drawn last (the model stood level then)
+		if (m_gearDrop == 0.0f && m_gearDrawn)
+		{
+			const AABoxClass &box = gear->Get_Bounding_Box();
+			const Real drop = (box.Center.Z - box.Extent.Z) - m_gearDrawnZ;
+			if (drop < -0.05f && drop > -40.0f)
+				m_gearDrop = drop;
+		}
+		m_gearLift = m_gearDrop != 0.0f ? MAX(0.0f, -m_gearDrop - height) : 0.0f;
+		m_gearDrawnZ = mtx.Get_Z_Translation() + m_gearLift;
+		m_gearDrawn = TRUE;
+		mtx.Adjust_Z_Translation(m_gearLift);
+	}
+	else
+	{
+		m_gearLift = 0.0f;
+		m_gearDrawn = FALSE;
+	}
+	gear->Release_Ref();
+}
+
+//-------------------------------------------------------------------------------------------------
+// Blinking lights of remake models (docs/REMAKE_ASSETS.md, "Blinking lights"): a part named BLINK, optionally followed by up to three
+// numbers "_<period>_<on>_<phase>" in tenths of a second (defaults: 15, a third of the period, 0) and then anything (BLINK_15_3_0_A,
+// BLINK_10_5B, BLINK01), is shown for <on> of every <period> of game time and hidden for the rest: the lit lens of an obstruction light,
+// a beacon. Its cut pieces and lower levels of detail are named the same and blink with it. The parts of one model keep their phases;
+// models of different objects are offset from each other by their drawable's number. GENERALS_BLINK=0: steady (always shown).
+void W3DModelDraw::updateBlinkers()
+{
+	static const Bool on = !getenv("GENERALS_BLINK") || getenv("GENERALS_BLINK")[0] != '0';
+	if (m_blinkModel != m_renderObject)
+	{
+		m_blinkModel = m_renderObject;
+		m_blinkParts.clear();
+		if (!on || m_renderObject == NULL || m_renderObject->Class_ID() != RenderObjClass::CLASSID_HLOD)
+			return;
+		HLodClass *hlod = static_cast<HLodClass *>(m_renderObject);
+		for (Int lod = 0; lod < hlod->Get_Lod_Count(); ++lod)
+			for (Int i = 0; i < hlod->Get_Lod_Model_Count(lod); ++i)
+			{
+				RenderObjClass *part = hlod->Peek_Lod_Model(lod, i);
+				const char *n = part && part->Get_Name() ? strchr(part->Get_Name(), '.') : NULL;
+				if (n == NULL || _strnicmp(n + 1, "BLINK", 5) != 0 || !isRemakePart(part))
+					continue;
+				Int v[3] = { 15, -1, 0 };
+				const char *c = n + 6;
+				for (Int k = 0; k < 3 && c[0] == '_' && isdigit((unsigned char)c[1]); ++k)
+				{
+					v[k] = atoi(c + 1);
+					for (++c; isdigit((unsigned char)*c); ++c) {}
+				}
+				BlinkPart b;
+				b.part = part;
+				b.period = MAX(1, v[0] * LOGICFRAMES_PER_SECOND / 10);
+				b.on = v[1] < 0 ? MAX(1, b.period / 3) : MIN(b.period, v[1] * LOGICFRAMES_PER_SECOND / 10);
+				b.phase = v[2] * LOGICFRAMES_PER_SECOND / 10;
+				b.shownByUs = !part->Is_Hidden();
+				m_blinkParts.push_back(b);
+			}
+	}
+	if (m_blinkParts.empty() || TheGameLogic == NULL)
+		return;
+	const UnsignedInt frame = TheGameLogic->getFrame() + (UnsignedInt)getDrawable()->getID() * 13u;
+	for (std::vector<BlinkPart>::iterator it = m_blinkParts.begin(); it != m_blinkParts.end(); ++it)
+	{
+		if (it->part->Is_Hidden() && it->shownByUs)
+			continue;		// hidden by the game data (or with a hidden parent): left hidden
+		const Bool show = (Int)((frame + (UnsignedInt)it->phase) % (UnsignedInt)it->period) < it->on;
+		it->part->Set_Hidden(!show);
+		it->shownByUs = show;
+	}
+}
+
+//-------------------------------------------------------------------------------------------------
 void W3DModelDraw::doHideShowSubObjs(const std::vector<ModelConditionInfo::HideShowSubObjInfo>* vec)
 {
 	if (!m_renderObject)
@@ -2569,6 +3001,7 @@ void W3DModelDraw::doHideShowSubObjs(const std::vector<ModelConditionInfo::HideS
 			if ((subObj = m_renderObject->Get_Sub_Object_By_Name(it->subObjName.str(), &objIndex)) != NULL)
 			{
 				subObj->Set_Hidden(it->hide);
+				hideShowSplitParts(m_renderObject, it->subObjName, it->hide);
 
 				const HTreeClass *htree = m_renderObject->Get_HTree();
 				if (htree)
@@ -2580,7 +3013,7 @@ void W3DModelDraw::doHideShowSubObjs(const std::vector<ModelConditionInfo::HideS
 				}
 				subObj->Release_Ref();
 			}
-			else
+			else if (!hideShowSkinAlias(m_renderObject, it->subObjName, it->hide))
 			{
 				DEBUG_CRASH(("*** ASSET ERROR: SubObject %s not found (%s)!\n",it->subObjName.str(),getDrawable()->getTemplate()->getName().str()));
 			}
@@ -2801,6 +3234,86 @@ void W3DModelDraw::handleClientRecoil()
 	DANGER WARNING READ ME
 	DANGER WARNING READ ME
 */
+//-------------------------------------------------------------------------------------------------
+// A remade wreck (KindOf HULK and a remake model, docs/REMAKE_ASSETS.md "Wrecks"): in 2003 only the hulks with an ActiveBody smoked
+// (TransitionDamageFX on a random Smoke bone), the others lay there without any. Every remade wreck now gets a thin smoke column on
+// one of its SMOKE bones while it lies there (not on hulks that smoke already) and a low flame on another for its first seconds.
+// The systems are the game's own templates; with the remake effects pack their bound recipes are drawn instead, at a wreck's scale
+// (W3DRemakeFx::setSystemScale). Client only, like everything here: the systems are not saved and affect nothing of the logic.
+// GENERALS_HULK_SMOKE=0: off. GENERALS_HULK_SMOKE_SYSTEM / _FIRE_SYSTEM: the templates (SmolderingSmoke, SmolderingFire),
+// GENERALS_HULK_FIRE_SECONDS: how long the flame burns (4), GENERALS_HULK_SMOKE_SCALE / _FIRE_SCALE: size of the bound recipes (0.6, 0.45).
+void W3DModelDraw::addRemakeHulkSmoke()
+{
+	static const Bool off = getenv("GENERALS_HULK_SMOKE") != NULL && atoi(getenv("GENERALS_HULK_SMOKE")) == 0;
+	const Drawable *drawable = getDrawable();
+	const Object *obj = drawable ? drawable->getObject() : NULL;
+	if (off || drawable == NULL || m_renderObject == NULL || TheParticleSystemManager == NULL || drawable->getTemplate() == NULL
+		|| !drawable->getTemplate()->isKindOf(KINDOF_HULK)
+		|| m_curState == NULL || !isRemakeModel(m_curState->m_modelName))
+		return;
+	auto envName = [](const char *name, const char *dflt) { const char *e = getenv(name); return AsciiString(e && *e ? e : dflt); };
+	auto envReal = [](const char *name, Real dflt) { const char *e = getenv(name); return e && *e ? (Real)atof(e) : dflt; };
+	static const AsciiString smokeName = envName("GENERALS_HULK_SMOKE_SYSTEM", "SmolderingSmoke");
+	static const AsciiString fireName = envName("GENERALS_HULK_FIRE_SYSTEM", "SmolderingFire");
+	static const Real fireSeconds = envReal("GENERALS_HULK_FIRE_SECONDS", 4.0f);
+	static const Real smokeScale = envReal("GENERALS_HULK_SMOKE_SCALE", 0.6f);
+	static const Real fireScale = envReal("GENERALS_HULK_FIRE_SCALE", 0.45f);
+	// the SMOKE bones, by name
+	std::vector<std::pair<std::string, Int> > bones;
+	for (Int i = 1; i < m_renderObject->Get_Num_Bones(); ++i)
+	{
+		const char *name = m_renderObject->Get_Bone_Name(i);
+		if (name != NULL && _strnicmp(name, "SMOKE", 5) == 0)
+			bones.push_back(std::make_pair(std::string(name), i));
+	}
+	std::sort(bones.begin(), bones.end());
+	// the wrecks with an ActiveBody (max health above 0) smoke from their TransitionDamageFX already: they only get the flame
+	const Bool smokesAlready = obj != NULL && obj->getBodyModule() != NULL && obj->getBodyModule()->getMaxHealth() > 0.0f;
+	struct Want { const AsciiString *name; Int bone; Real seconds; Real scale; };
+	std::vector<Want> wants;
+	const Int first = bones.empty() ? 0 : bones[0].second;
+	const Int second = bones.size() > 1 ? bones[bones.size() / 2].second : first;
+	if (!smokesAlready)
+		wants.push_back(Want{ &smokeName, first, 0.0f, smokeScale });
+	if (fireSeconds > 0.0f)
+		wants.push_back(Want{ &fireName, second, fireSeconds, fireScale });
+	for (size_t w = 0; w < wants.size(); ++w)
+	{
+		const ParticleSystemTemplate *tmpl = TheParticleSystemManager->findTemplate(*wants[w].name);
+		if (tmpl == NULL)
+			continue;
+		ParticleSystem *sys = TheParticleSystemManager->createParticleSystem(tmpl);
+		if (sys == NULL)
+			continue;
+		Coord3D pos;
+		pos.zero();
+		const Int boneIndex = wants[w].bone;
+		if (boneIndex != 0)
+		{
+			// in model space, as above
+			Matrix3D originalTransform = m_renderObject->Get_Transform();
+			Matrix3D tmp(true);
+			tmp.Scale(drawable->getScale());
+			m_renderObject->Set_Transform(tmp);
+			const Vector3 vpos = m_renderObject->Get_Bone_Transform(boneIndex).Get_Translation();
+			m_renderObject->Set_Transform(originalTransform);
+			pos.x = vpos.X; pos.y = vpos.Y; pos.z = vpos.Z;
+		}
+		sys->setPosition(&pos);
+		sys->attachToDrawable(drawable);
+		sys->setSaveable(FALSE);
+		if (wants[w].seconds > 0.0f)
+			sys->setSystemLifetime((UnsignedInt)(wants[w].seconds * LOGICFRAMES_PER_SECOND));
+		if (drawable->isDrawableEffectivelyHidden() || m_fullyObscuredByShroud)
+			sys->stop();
+		W3DRemakeFx::setSystemScale(sys->getSystemID(), wants[w].scale);
+		ParticleSysTrackerType tracker;
+		tracker.id = sys->getSystemID();
+		tracker.boneIndex = boneIndex;
+		m_particleSystemIDs.push_back(tracker);
+	}
+}
+
 void W3DModelDraw::recalcBonesForClientParticleSystems()
 {
 	if (m_needRecalcBoneParticleSystems)
@@ -2821,6 +3334,8 @@ void W3DModelDraw::recalcBonesForClientParticleSystems()
 						Real rotation = 0.0f;
 
 						Int boneIndex = m_renderObject ? m_renderObject->Get_Bone_Index(it->boneName.str()) : 0;
+						if (boneIndex == 0 && m_renderObject && isRemakeModel(m_curState->m_modelName))
+							boneIndex = findRemakeEffectBone(m_renderObject, it->boneName);
 						if (boneIndex != 0)
 						{
 							// ugh... kill the mtx so we get it in modelspace, not world space
@@ -2866,6 +3381,8 @@ void W3DModelDraw::recalcBonesForClientParticleSystems()
 						m_particleSystemIDs.push_back( tracker );
 					}
 				}
+				if (m_curState->m_particleSysBones.empty())
+					addRemakeHulkSmoke();
 			}
 		}
 		m_needRecalcBoneParticleSystems = false;
@@ -3355,6 +3872,12 @@ void W3DModelDraw::setModelState(const ModelConditionInfo* newState)
 
 			// add render object to our scene
 			W3DDisplay::m_3DScene->Add_Render_Object(m_renderObject);
+
+			// a remade structure (GLA holes, ruins) or wreck (the hulks' ASH card): its flat see-through ground cards are drawn on the
+			// terrain instead (W3DRemakeFx)
+			// (the template's KindOf: a wreck's drawable is given its first model before its object is tied to it)
+			if (((obj && obj->isKindOf(KINDOF_STRUCTURE)) || (draw->getTemplate() && draw->getTemplate()->isKindOf(KINDOF_HULK))) && isRemakeModel(newState->m_modelName))
+				W3DRemakeFx::adoptGroundCards(m_renderObject);
 
 			// tie in our drawable as the user data pointer in the render object
 			m_renderObject->Set_User_Data(draw->getDrawableInfo());
@@ -4215,6 +4738,7 @@ void W3DModelDraw::updateSubObjects()
 			if ((subObj = m_renderObject->Get_Sub_Object_By_Name(it->subObjName.str(), &objIndex)) != NULL)
 			{
 				subObj->Set_Hidden(it->hide);
+				hideShowSplitParts(m_renderObject, it->subObjName, it->hide);
 
 				const HTreeClass *htree = m_renderObject->Get_HTree();
 				if (htree)
@@ -4226,7 +4750,7 @@ void W3DModelDraw::updateSubObjects()
 				}
 				subObj->Release_Ref();
 			}
-			else
+			else if (!hideShowSkinAlias(m_renderObject, it->subObjName, it->hide))
 			{
 				DEBUG_CRASH(("*** ASSET ERROR: SubObject %s not found (%s)!\n",it->subObjName.str(),getDrawable()->getTemplate()->getName().str()));
 			}

@@ -36,6 +36,7 @@
 #include "Common/GameMemory.h"
 #include "Common/NameKeyGenerator.h"
 #include "Common/STLTypedefs.h"
+#include "Common/AsciiString.h"
 
 // FORWARD REFERENCES /////////////////////////////////////////////////////////////////////////////
 class FXNugget;
@@ -89,6 +90,11 @@ public:
 		Note that primary and/or secondary can be null, so you must check for this.
 	*/
 	virtual void doFXObj(const Object* primary, const Object* secondary = NULL) const;
+
+	/// what a remake effect recipe bound to the FX list stands in for (RemakeFxHooks::REPLACES_*); 0: this nugget is always played
+	virtual UnsignedInt getRemakeKind() const { return 0; }
+	/// the particle system template a ParticleSystem nugget plays (for "keep_systems" of a remake binding); NULL for other nuggets
+	virtual const char *getRemakeSystemName() const { return NULL; }
 
 private:
 
@@ -182,6 +188,16 @@ private:
 	typedef std::list< FXNugget* > FXNuggetList;
 
 	FXNuggetList m_nuggets;
+
+	// Remake effects (GameClient/RemakeFx.h): the name of the list and the recipe a mod pack binds to it (-2 not looked up yet, -1 none).
+	friend class FXListStore;
+	AsciiString m_name;
+	mutable Int m_remakeBinding;
+
+	/// plays the bound recipe, if there is one; returns the kinds of nuggets it replaces
+	UnsignedInt playRemake(const Coord3D *primary, const Matrix3D *primaryMtx, Real overrideRadius) const;
+	/// whether a nugget is left out because the bound recipe stands in for it
+	Bool remakeSkips(const FXNugget *nugget, UnsignedInt replaced) const;
 
 };  
 

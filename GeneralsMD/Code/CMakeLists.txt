@@ -898,6 +898,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_include_directories(gameenginedevice_linux_compile PRIVATE
     ${GED}/Include ${STUBS} ${CMAKE_CURRENT_SOURCE_DIR}/Main
     ${WW}/Miles6/include ${WW}/Bink/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/Platform/vk_d3d8_compat
     $<TARGET_PROPERTY:gameengine,INCLUDE_DIRECTORIES>)
   target_compile_definitions(gameenginedevice_linux_compile PRIVATE
     $<TARGET_PROPERTY:gameengine,COMPILE_DEFINITIONS>)
@@ -951,7 +952,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_library(gameenginedevice STATIC $<TARGET_OBJECTS:gameenginedevice_linux_compile>)
   target_include_directories(gameenginedevice PUBLIC
     ${GED}/Include ${STUBS} ${CMAKE_CURRENT_SOURCE_DIR}/Main
-    ${WW}/Miles6/include ${WW}/Bink/include)
+    ${WW}/Miles6/include ${WW}/Bink/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/Platform/vk_d3d8_compat)
   target_link_libraries(gameenginedevice PUBLIC gameengine milesstub binkstub)
 else()
   add_library(gameenginedevice STATIC ${GAMEENGINEDEVICE_SOURCES})

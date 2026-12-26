@@ -38,6 +38,7 @@
 #include "GameClient/Drawable.h"
 #include "GameClient/GameClient.h"
 #include "GameClient/ParticleSys.h"
+#include "GameClient/RemakeFx.h"
 #include "GameLogic/Object.h" 
 #include "GameLogic/GameLogic.h" // For frame number
 #include "GameLogic/Module/LaserUpdate.h"
@@ -227,6 +228,15 @@ void LaserUpdate::clientUpdate( void )
 			m_currentWidthScalar = 1.0f;
 			m_widening = false;
 		}
+	}
+
+	// remake effects: a beam that an effect of a mod pack draws is followed from here (GameClient/RemakeFx.h)
+	const RemakeFxHooks &hooks = RemakeFxHooks::instance();
+	if (hooks.beam && hooks.beamBound && getDrawable())
+	{
+		const char *name = getDrawable()->getTemplate()->getName().str();
+		if (hooks.beamBound(name))
+			hooks.beam((UnsignedInt)getDrawable()->getID(), name, &m_startPos, &m_endPos, m_currentWidthScalar);
 	}
 	return;
 }

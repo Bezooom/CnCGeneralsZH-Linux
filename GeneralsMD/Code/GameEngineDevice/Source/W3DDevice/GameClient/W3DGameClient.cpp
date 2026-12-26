@@ -48,6 +48,7 @@
 #include "GameClient/GameClient.h"
 #include "GameClient/ParticleSys.h"
 #include "GameClient/RayEffect.h"
+#include "GameClient/RemakeFx.h"
 #include "W3DDevice/GameClient/W3DAssetManager.h"
 #include "W3DDevice/GameClient/W3DGameClient.h"
 #include "W3DDevice/GameClient/W3DStatusCircle.h"
@@ -153,6 +154,9 @@ Drawable *W3DGameClient::friend_createDrawable( const ThingTemplate *tmplate,
 //-------------------------------------------------------------------------------------------------
 void W3DGameClient::addScorch(const Coord3D *pos, Real radius, Scorches type)
 {
+	// remake effects: the beam of the Particle Cannon leaves its own scar where the game lays these marks
+	if (RemakeFxHooks::instance().scorchReplaced && RemakeFxHooks::instance().scorchReplaced(pos))
+		return;
 	if (TheTerrainRenderObject) 
 	{
 		Vector3 loc(pos->x, pos->y, pos->z);

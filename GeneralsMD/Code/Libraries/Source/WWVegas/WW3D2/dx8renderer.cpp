@@ -1834,10 +1834,29 @@ void DX8TextureCategoryClass::Render(void)
 			// the colour the model was created with (W3DAssetManager::Create_Render_Obj) is kept
 			// on its top level object
 			unsigned int object_color = 0;
+			bool no_snow = false;
+			bool construct_clip = false;
+			float construct_max_z = 0.0f, construct_min_z = -1e9f, construct_band = 0.0f;
 			for (RenderObjClass * robj = mesh; robj != NULL; robj = robj->Get_Container())
+			{
 				if (object_color == 0)
 					object_color = robj->Get_ObjectColor();
+				no_snow = no_snow || robj->Get_No_Snow();
+				if (!construct_clip && robj->Get_Construct_Clip())
+				{
+					construct_clip = true;
+					construct_max_z = robj->Get_Construct_MaxZ();
+					construct_min_z = robj->Get_Construct_MinZ();
+					construct_band = robj->Get_Construct_Band();
+				}
+			}
 			VkGfx_SetObjectColor(object_color);
+			VkGfx_SetObjectSnow(!no_snow);
+			VkGfx_SetObjectConstructClip(construct_clip, construct_max_z, construct_min_z, construct_band);
+		}
+		else
+		{
+			VkGfx_SetObjectConstructClip(false, 0.0f, -1e9f, 0.0f);
 		}
 #endif
 

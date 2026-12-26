@@ -266,6 +266,18 @@ protected:
 	float *							Cost;					// Cost array (recalculated every frame) 
 	float *							Value;				// Value array (recalculated every frame)
 
+	// Remake assets (docs/REMAKE_ASSETS.md): sub objects named "NAME~1", "NAME~2" are the part NAME at lower detail, on the same bone.
+	// One level is drawn, chosen by the size of the model on screen. Models without such sub objects are not affected.
+	int								MeshLodMax = 0;		// highest level any sub object has (0: no levels, nothing to select)
+	int								MeshLod = -1;			// level drawn last (-1: none yet)
+	int								MeshLodTraced = -1;
+	int								Select_Mesh_Lod(const RenderInfoClass & rinfo);
+	int								MeshStepCount = 0;		// steps of the part with the most steps (0: no such parts)
+	float								MeshStep[2] = { 0.0f, 0.0f };		// left side (and everything else), right side (parts named TREADSR*)
+	int								Get_Mesh_Step_Count() const			{ return MeshStepCount; }
+	void								Set_Mesh_Step(int side, float links)	{ MeshStep[side & 1] = links; }
+	float								Get_Mesh_Step(int side) const			{ return MeshStep[side & 1]; }
+
 	// Additional Models, these models have been linked to one of the bones in this
 	// model.  They are all always rendered.  They can be HLODs themselves in order
 	// to implement switching on sub models.
