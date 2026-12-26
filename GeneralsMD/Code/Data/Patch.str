@@ -546,6 +546,56 @@ END
 // its entries, numbered from zero in the order the enum declares them.
 // ---------------------------------------------------------------------------
 
+GUI:AmbientOcclusion
+"Ambient occlusion"
+END
+
+TOOLTIP:AmbientOcclusion
+"Darkens the corners and creases the light does not reach. Ray tracing computes it from the scene itself when ray tracing is on."
+END
+
+GUI:AntiAliasingFXAA
+"FXAA"
+END
+
+TOOLTIP:AntiAliasingFXAA
+"Smooths jagged edges on the frames the renderer does not blend in time."
+END
+
+GUI:DynamicLights
+"Dynamic lights"
+END
+
+TOOLTIP:DynamicLights
+"Explosions and gunfire flash light on what is around them."
+END
+
+GUI:PixelLighting
+"Pixel lighting"
+END
+
+TOOLTIP:PixelLighting
+"Lights units and buildings per pixel instead of in their vertices, so highlights move smoothly across a face."
+END
+
+GUI:Clouds
+"Clouds"
+END
+
+TOOLTIP:Clouds
+"Volumetric clouds when the camera is above the cloud layer. Off keeps the flat cloud sky."
+END
+
+GUI:RayTracing
+"Ray tracing"
+END
+
+TOOLTIP:RayTracing
+"Traces shadows, reflections and ambient occlusion with the graphics card. Checked turns ray tracing on and keeps modes such as shadows, high or ultra from Options.ini; unchecked writes off. Applied when the game starts again; greyed out when the card cannot trace rays."
+END
+
+// ---------------------------------------------------------------------------
+
 GUI:WindowMode
 "Window Mode"
 END

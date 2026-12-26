@@ -36,6 +36,7 @@ struct VkGfx_Settings
 
 void VkGfx_SetEffectToggles(bool softShadows, bool ambientOcclusion, bool bloom, bool fxaa);		// the options menu check boxes, applied live
 void VkGfx_SetMoreEffectToggles(bool lights, bool pixelLighting, bool anisotropy, bool clouds, bool cloudShadows);		// options menu, applied live
+void VkGfx_SetAnisotropy(int anisotropy);		// anisotropic samples (0 or 1 = off, up to 16), applied live
 bool VkGfx_CloudShadowsReplaceGameClouds();		// the game's own cloud texture on the terrain is switched off
 void VkGfx_Configure(const VkGfx_Settings& s);		// may also be called while the game runs: the effect settings are applied live
 bool VkGfx_NativeActive();				// true when the native renderer is the one in use

@@ -3312,6 +3312,7 @@ void VkGfx_SetMoreEffectToggles(bool lights, bool pixel, bool aniso, bool clouds
 	g_cfg.dynamicLights = lights; g_cfg.pixelLighting = pixel; g_cfg.anisotropy = aniso ? 16 : 0;
 	g_cloud.clouds = clouds; g_cloud.shadows = cloudShadows;
 }
+void VkGfx_SetAnisotropy(int anisotropy) { g_cfg.anisotropy = std::max(0, std::min(anisotropy, 16)); }
 bool VkGfx_CloudShadowsReplaceGameClouds() { return B.ready && B.postOn && g_cloud.shadows; }
 void VkGfx_SetObjectColor(unsigned int rgb) { g_pbr.objectColor = rgb; }
 void VkGfx_SetObjectSnow(bool snow) { g_pbr.objectSnow = snow; }
@@ -3541,6 +3542,7 @@ void VkGfx_EndScene3D()
 void VkGfx_Configure(const VkGfx_Settings&) {}
 void VkGfx_SetEffectToggles(bool, bool, bool, bool) {}
 void VkGfx_SetMoreEffectToggles(bool, bool, bool, bool, bool) {}
+void VkGfx_SetAnisotropy(int) {}
 bool VkGfx_CloudShadowsReplaceGameClouds() { return false; }
 void VkGfx_SetObjectColor(unsigned int) {}
 void VkGfx_SetObjectSnow(bool) {}

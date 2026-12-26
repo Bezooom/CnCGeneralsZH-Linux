@@ -81,6 +81,11 @@ OPTION_BOOL_ACCESSORS( m_particleGroundBounce )
 OPTION_BOOL_ACCESSORS( m_showProductionStrip )
 OPTION_BOOL_ACCESSORS( m_showSkillStrip )
 OPTION_BOOL_ACCESSORS( m_showSuperweaponStrip )
+OPTION_BOOL_ACCESSORS( m_ambientOcclusion )
+OPTION_BOOL_ACCESSORS( m_antiAliasingFXAA )
+OPTION_BOOL_ACCESSORS( m_dynamicLights )
+OPTION_BOOL_ACCESSORS( m_pixelLighting )
+OPTION_BOOL_ACCESSORS( m_clouds )
 
 //-----------------------------------------------------------------------------
 static const unsigned TheMsaaSamples[ OPTION_MSAA_LEVEL_COUNT ] = { 0, 2, 4, 8, 16 };
@@ -282,6 +287,24 @@ const OptionDef TheOptionCatalog[] =
 	{ "BloomThreshold",						OPT_WND( "ComboBoxBloomThreshold" ), "GUI:BloomThreshold",
 		OPTION_ENUM, APPLY_LIVE, 0, BLOOM_THRESHOLD_LEVEL_COUNT - 1,
 		get_bloomThresholdLevel, set_bloomThresholdLevel },
+
+	// Native Vulkan renderer switches (W3DDisplay::init reads them into VkGfx_Settings and the
+	// renderer applies changes live through VkGfx_SetEffectToggles / VkGfx_SetMoreEffectToggles).
+	{ "AmbientOcclusion",					OPT_WND( "CheckAmbientOcclusion" ), "GUI:AmbientOcclusion",
+		OPTION_BOOL, APPLY_LIVE, 0, 1,
+		get_m_ambientOcclusion, set_m_ambientOcclusion },
+	{ "AntiAliasingFXAA",					OPT_WND( "CheckAntiAliasingFXAA" ), "GUI:AntiAliasingFXAA",
+		OPTION_BOOL, APPLY_LIVE, 0, 1,
+		get_m_antiAliasingFXAA, set_m_antiAliasingFXAA },
+	{ "DynamicLights",						OPT_WND( "CheckDynamicLights" ), "GUI:DynamicLights",
+		OPTION_BOOL, APPLY_LIVE, 0, 1,
+		get_m_dynamicLights, set_m_dynamicLights },
+	{ "PixelLighting",						OPT_WND( "CheckPixelLighting" ), "GUI:PixelLighting",
+		OPTION_BOOL, APPLY_LIVE, 0, 1,
+		get_m_pixelLighting, set_m_pixelLighting },
+	{ "Clouds",										OPT_WND( "CheckClouds" ), "GUI:Clouds",
+		OPTION_BOOL, APPLY_LIVE, 0, 1,
+		get_m_clouds, set_m_clouds },
 
 	// Fullscreen, borderless or windowed.  The old Windowed flag in GameData.ini seeds this and is
 	// then derived back from it, so the device layer keeps reading the boolean it always read.

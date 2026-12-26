@@ -52,6 +52,7 @@ static void drawFramerateBar(void);
 #include "Common/GameEngine.h"
 #include "Common/GlobalData.h"
 #include "Common/OptionsCatalog.h"
+#include "Common/UserPreferences.h"
 #include "dx8wrapper.h"
 #include "WW3D2/vk_engine_hooks.h"
 #include "ffprobe.h"
@@ -1186,10 +1187,88 @@ void W3DDisplay::init( void )
 	{
 		SortingRendererClass::SetMinVertexBufferSize(1);
 	}
-	// settings of the native Vulkan renderer (Options.ini has no keys for them in this tree: the
-	// defaults above are used, and environment variables such as GENERALS_POST and
-	// GENERALS_SHADOWS still override them). Must run before the device is made.
-	VkGfx_Configure( VkGfx_Settings() );
+	{
+		// Settings of the native Vulkan renderer, read from Options.ini before the device is made.
+		// Environment variables (GENERALS_POST, GENERALS_SHADOWS, GENERALS_RT, ...) still override them.
+		VkGfx_Settings gs;
+		if( !TheGlobalData->m_headless )
+		{
+			OptionPreferences prefs;
+			auto flag = [&]( const char *key, bool def )
+			{
+				OptionPreferences::const_iterator it = prefs.find( key );
+				if( it == prefs.end() )
+					return def;
+				const char *v = it->second.str();
+				return !( stricmp( v, "no" ) == 0 || stricmp( v, "false" ) == 0 || strcmp( v, "0" ) == 0 );
+			};
+			auto number = [&]( const char *key, float def )
+			{
+				OptionPreferences::const_iterator it = prefs.find( key );
+				return it == prefs.end() ? def : (float)atof( it->second.str() );
+			};
+			{
+				OptionPreferences::const_iterator it = prefs.find( "GraphicsMode" );
+				gs.classic = it != prefs.end() && stricmp( it->second.str(), "classic" ) == 0;
+			}
+			gs.postProcessing = flag( "PostProcessing", true );
+			// Our options menu stores Bloom as a level (0 off, 1..3 strength); the renderer takes a switch.
+			gs.bloom = TheGlobalData->m_bloomIntensity > 0;
+			gs.ambientOcclusion = TheGlobalData->m_ambientOcclusion != FALSE;
+			gs.fxaa = TheGlobalData->m_antiAliasingFXAA != FALSE;
+			// "3D Shadows" is the engine's switch for cast object shadows; the native renderer draws
+			// its own shadow map in place of the game's stencil and decal passes while it is on.
+			gs.softShadows = TheGlobalData->m_useShadowVolumes != FALSE;
+			gs.sunAzimuth = number( "SunAzimuth", -1.0f );
+			gs.sunElevation = number( "SunElevation", -1.0f );
+			gs.clouds = TheGlobalData->m_clouds != FALSE;
+			gs.cloudShadows = TheGlobalData->m_useCloudMap != FALSE;
+			gs.cloudBase = number( "CloudBase", gs.cloudBase );
+			gs.cloudThickness = number( "CloudThickness", gs.cloudThickness );
+			gs.cloudCoverage = number( "CloudCoverage", gs.cloudCoverage );
+			gs.cloudDensity = number( "CloudDensity", gs.cloudDensity );
+			gs.cloudSpeed = number( "CloudSpeed", gs.cloudSpeed );
+			gs.cloudShadowStrength = number( "CloudShadowStrength", gs.cloudShadowStrength );
+			gs.dynamicLights = TheGlobalData->m_dynamicLights != FALSE;
+			{
+				OptionPreferences::const_iterator it = prefs.find( "ShadowQuality" );
+				if( it != prefs.end() )
+					gs.shadowQuality = stricmp( it->second.str(), "low" ) == 0 ? 0 : ( stricmp( it->second.str(), "medium" ) == 0 ? 1 : 2 );
+			}
+			{
+				OptionPreferences::const_iterator it = prefs.find( "AmbientOcclusionQuality" );
+				if( it != prefs.end() )
+					gs.aoHalfResolution = stricmp( it->second.str(), "full" ) != 0;
+			}
+			gs.dynamicLightStrength = number( "DynamicLightStrength", gs.dynamicLightStrength );
+			gs.anisotropy = TheGlobalData->m_anisotropyLevel > 0 ? TheGlobalData->m_anisotropyLevel : 16;
+			gs.pixelLighting = TheGlobalData->m_pixelLighting != FALSE;
+			gs.specularStrength = number( "SpecularStrength", gs.specularStrength );
+			{
+				// off / shadows / on / high / ultra (or 0..4); not set = on where the device supports it
+				OptionPreferences::const_iterator it = prefs.find( "RayTracing" );
+				if( it != prefs.end() )
+				{
+					const char *v = it->second.str();
+					if( !stricmp( v, "off" ) || !stricmp( v, "no" ) )
+						gs.rayTracing = 0;
+					else if( !stricmp( v, "shadows" ) )
+						gs.rayTracing = 1;
+					else if( !stricmp( v, "on" ) || !stricmp( v, "yes" ) )
+						gs.rayTracing = 2;
+					else if( !stricmp( v, "reflections" ) || !stricmp( v, "bounce" ) )
+						gs.rayTracing = 2;
+					else if( !stricmp( v, "high" ) )
+						gs.rayTracing = 3;
+					else if( !stricmp( v, "ultra" ) )
+						gs.rayTracing = 4;
+					else if( v[0] >= '0' && v[0] <= '9' )
+						gs.rayTracing = atoi( v );
+				}
+			}
+		}
+		VkGfx_Configure( gs );
+	}
 	if (WW3D::Init(
 		ApplicationHWnd
 		) != WW3D_ERROR_OK)
@@ -1308,6 +1387,9 @@ void W3DDisplay::init( void )
 		}
 
 	}  // end if
+
+	// The options screen greys the Ray tracing check box out when the device cannot trace rays.
+	TheWritableGlobalData->m_rayTracingSupported = ( VkGfx_RayTracingMode() >= 0 ) ? TRUE : FALSE;
 
 	// Which runtime the device really landed on.  The renderer creates an IDirect3DDevice9 itself
 	// now, so there is one answer here and no translating dll to name; -d3d12 was d3d8to9's opt-in
@@ -2265,6 +2347,40 @@ static Real w3dElapsedMS( const Int64 &from, const Int64 &to )
 }
 #endif
 
+//=============================================================================
+/** Push the Options menu's effect check boxes into the native renderer when they changed. */
+//=============================================================================
+static void syncVkRuntimeOptions( void )
+{
+	if( TheGlobalData == NULL )
+		return;
+	const Bool soft = TheGlobalData->m_useShadowVolumes != FALSE;
+	const Bool ao = TheGlobalData->m_ambientOcclusion != FALSE;
+	const Bool bloom = TheGlobalData->m_bloomIntensity > 0;
+	const Bool fxaa = TheGlobalData->m_antiAliasingFXAA != FALSE;
+	const Bool lights = TheGlobalData->m_dynamicLights != FALSE;
+	const Bool pixel = TheGlobalData->m_pixelLighting != FALSE;
+	const Bool clouds = TheGlobalData->m_clouds != FALSE;
+	const Bool cloudShadows = TheGlobalData->m_useCloudMap != FALSE;
+	const Int aniso = TheGlobalData->m_anisotropyLevel > 0 ? TheGlobalData->m_anisotropyLevel : 16;
+
+	static Bool lastSoft = !soft, lastAo = !ao, lastBloom = !bloom, lastFxaa = !fxaa;
+	static Bool lastLights = !lights, lastPixel = !pixel, lastClouds = !clouds, lastCloudShadows = !cloudShadows;
+	static Int lastAniso = -1;
+
+	if( soft != lastSoft || ao != lastAo || bloom != lastBloom || fxaa != lastFxaa )
+	{
+		lastSoft = soft; lastAo = ao; lastBloom = bloom; lastFxaa = fxaa;
+		VkGfx_SetEffectToggles( soft != FALSE, ao != FALSE, bloom != FALSE, fxaa != FALSE );
+	}
+	if( lights != lastLights || pixel != lastPixel || clouds != lastClouds || cloudShadows != lastCloudShadows || aniso != lastAniso )
+	{
+		lastLights = lights; lastPixel = pixel; lastClouds = clouds; lastCloudShadows = cloudShadows; lastAniso = aniso;
+		VkGfx_SetMoreEffectToggles( lights != FALSE, pixel != FALSE, aniso > 1, clouds != FALSE, cloudShadows != FALSE );
+		VkGfx_SetAnisotropy( aniso );
+	}
+}
+
 void W3DDisplay::draw( void )
 {
 	USE_PERF_TIMER(W3DDisplay_draw)
@@ -2578,6 +2694,7 @@ AGAIN:
 				// both calls return without doing anything.
 				if (TheGameLogic)
 					VkGfx_SetGameTime( (Real)TheGameLogic->getFrame() / 30.0f );
+				syncVkRuntimeOptions();
 				{
 					// the map's sun: the first object light of the current time of day, the one the stencil shadows are cast from
 					const Coord3D &sunLight = TheGlobalData->m_terrainObjectsLighting[TheGlobalData->m_timeOfDay][0].lightPos;
@@ -2595,7 +2712,14 @@ AGAIN:
 					static const float emissiveByTime[TIME_OF_DAY_COUNT] = { 0.30f, 0.35f, 0.30f, 0.60f, 1.0f };
 					const Int tod = TheGlobalData->m_timeOfDay;
 					VkGfx_SetEnvironment((tod >= 0 && tod < TIME_OF_DAY_COUNT) ? emissiveByTime[tod] : 0.30f, TheGlobalData->m_weather == WEATHER_SNOWY ? 1.0f : 0.0f);
-					VkGfx_SetSceneReferred(0);		// no remake asset pack in this tree: the stock tone chain
+					// The scene referred tone chain (docs/HDR.md) comes with the remake: a model pack
+					// (Data\Remake\pack.txt in Remake.big), the effects pack (Data\VFX\bindings.json)
+					// or terrain materials. Without any of them the frame is drawn as it always was.
+					static Int remakeLoaded = -1;
+					if (remakeLoaded < 0)
+						remakeLoaded = (TheFileSystem->doesFileExist("Data\\Remake\\pack.txt") || TheFileSystem->doesFileExist("Data\\VFX\\bindings.json")
+							|| getenv("GENERALS_TERRAIN_PBR") != NULL) ? 1 : 0;
+					VkGfx_SetSceneReferred(remakeLoaded);
 					VkGfx_BeginScene3D(-sunLight.x, -sunLight.y, -sunLight.z);
 				}
 

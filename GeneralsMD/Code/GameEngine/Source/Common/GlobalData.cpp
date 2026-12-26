@@ -1141,6 +1141,13 @@ GlobalData::GlobalData()
 	// are two of them.
 	m_bloomIntensity = 0;
 	m_bloomThreshold = 65;
+
+	m_ambientOcclusion = TRUE;
+	m_antiAliasingFXAA = TRUE;
+	m_dynamicLights = TRUE;
+	m_pixelLighting = TRUE;
+	m_clouds = FALSE;
+	m_rayTracingSupported = FALSE;
 	
 	m_animateWindows = TRUE;
 	

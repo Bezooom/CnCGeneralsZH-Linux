@@ -87,11 +87,12 @@ ADVANCED_KEEP = GRAPHICS_CHECKS + ["CheckUnlockFPS", "LowResSlider", "ParticleCa
 
 # Check boxes of the fork's that OptionsMenu.cpp fills in by name rather than through the catalog:
 # swaying trees are a GameLOD.ini field like the popup's boxes, so they save under Custom with them.
-MENU_CHECKS = ["CheckTreeSway"]
+MENU_CHECKS = ["CheckTreeSway", "CheckRayTracing"]
 
 # The catalog's shadow rows, which stood in GameData.ini with no control until the Effects page.
 SHADOW_CHECKS = ["Check3DShadows", "Check2DShadows", "CheckInfantryShadows",
-                 "CheckProjectileShadows", "CheckPropShadows", "CheckParticleShadows"]
+                 "CheckProjectileShadows", "CheckPropShadows", "CheckParticleShadows",
+                 "CheckRayTracing"]
 
 # The tab a page opens is already captioned with the page's name, so EA's caption inside the panel
 # says the same word a second time, and the rule under it then divides nothing from nothing.  Both
@@ -147,6 +148,12 @@ NEW_CONTROLS = [
     (CHECK,  "CheckOrderLines",        "GUI:OrderLines"),
     (CHECK,  "CheckZoomToCursor",      "GUI:ZoomToCursor"),
     (CHECK,  "CheckTreeSway",          "GUI:TreeSway"),
+    (CHECK,  "CheckRayTracing",        "GUI:RayTracing"),
+    (CHECK,  "CheckAmbientOcclusion",  "GUI:AmbientOcclusion"),
+    (CHECK,  "CheckAntiAliasingFXAA",  "GUI:AntiAliasingFXAA"),
+    (CHECK,  "CheckDynamicLights",     "GUI:DynamicLights"),
+    (CHECK,  "CheckPixelLighting",     "GUI:PixelLighting"),
+    (CHECK,  "CheckClouds",            "GUI:Clouds"),
     (CHECK,  "CheckInfantryShadows",   "GUI:InfantryShadows"),
     (CHECK,  "CheckProjectileShadows", "GUI:ProjectileShadows"),
     (CHECK,  "CheckPropShadows",       "GUI:PropShadows"),
@@ -231,14 +238,19 @@ GROUP_LAYOUT = [
         ("check", "CheckCloudShadows"),
         ("check", "CheckGroundLighting"),
         ("check", "CheckSmoothWater"),
-        ("check", "CheckShowProps")]),
+        ("check", "CheckShowProps"),
+        ("check", "CheckClouds")]),
 
     ("PageEffects",  0, "GUI:OptionsGroupShadows", [("check", name) for name in SHADOW_CHECKS]),
     ("PageEffects",  1, "GUI:OptionsGroupExtras", [
         ("check", "CheckExtraAnimations"),
         ("check", "CheckTreeSway"),
         ("check", "CheckHeatEffects"),
-        ("check", "CheckBehindBuilding")]),
+        ("check", "CheckBehindBuilding"),
+        ("check", "CheckAmbientOcclusion"),
+        ("check", "CheckAntiAliasingFXAA"),
+        ("check", "CheckDynamicLights"),
+        ("check", "CheckPixelLighting")]),
     ("PageEffects",  2, "GUI:OptionsGroupParticles", [
         setting("LabelSmoke", "ComboBoxSmoke"),
         ("check", "CheckParticleBounce"),

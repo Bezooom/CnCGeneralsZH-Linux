@@ -190,6 +190,8 @@ static GameWindow *   checkHeatEffects   = NULL;
 
 static NameKeyType    checkTreeSwayID = NAMEKEY_INVALID;
 static GameWindow *   checkTreeSway   = NULL;
+static NameKeyType    checkRayTracingID = NAMEKEY_INVALID;
+static GameWindow *   checkRayTracing   = NULL;
 
 /*
 
@@ -1006,6 +1008,9 @@ static void setDefaults( void )
  		// Trees and Shrubs
 		//
 		GadgetCheckBoxSetChecked( checkProps, TheGlobalData->m_useTrees);
+
+		if (checkRayTracing)
+			GadgetCheckBoxSetChecked( checkRayTracing, TRUE );
 	}
 }
 
@@ -1561,6 +1566,20 @@ static void saveOptions( void )
 			TheDisplay->setGamma(TheGlobalData->m_displayGamma,0.0f, 1.0f, FALSE);
 		}
  	}
+
+	//-------------------------------------------------------------------------------------------------
+	// Ray tracing: unchecked writes off; checked turns off back on and leaves a finer mode
+	// (shadows, high, ultra) from Options.ini alone.
+	if (checkRayTracing && TheGlobalData->m_rayTracingSupported)
+	{
+		OptionPreferences::const_iterator rayIt = pref->find( "RayTracing" );
+		const char *ray = rayIt == pref->end() ? NULL : rayIt->second.str();
+		const Bool wasOn = (ray == NULL) || (stricmp( ray, "off" ) != 0 && stricmp( ray, "no" ) != 0 && strcmp( ray, "0" ) != 0);
+		if (!GadgetCheckBoxIsChecked( checkRayTracing ))
+			(*pref)["RayTracing"] = "off";
+		else if (!wasOn || ray == NULL)
+			(*pref)["RayTracing"] = "on";
+	}
 
 }
 
@@ -2172,6 +2191,9 @@ void OptionsMenuInit( WindowLayout *layout, void *userData )
 	checkPropsID = TheNameKeyGenerator->nameToKey( AsciiString( "OptionsMenu.wnd:CheckShowProps" ) );
 	checkProps   = TheWindowManager->winGetWindowFromId( NULL, checkPropsID);
 
+	checkRayTracingID = TheNameKeyGenerator->nameToKey( AsciiString( "OptionsMenu.wnd:CheckRayTracing" ) );
+	checkRayTracing   = TheWindowManager->winGetWindowFromId( NULL, checkRayTracingID );
+
 	sliderParticleCapID = TheNameKeyGenerator->nameToKey( AsciiString( "OptionsMenu.wnd:ParticleCapSlider" ) );
   sliderParticleCap = TheWindowManager->winGetWindowFromId( NULL, sliderParticleCapID );
 
@@ -2423,6 +2445,18 @@ void OptionsMenuInit( WindowLayout *layout, void *userData )
 
 	GadgetCheckBoxSetChecked( checkProps, TheGlobalData->m_useTrees);
 	//checkProps->winEnable(false);	//gray out the option for now.
+
+	// Options.ini RayTracing: off / shadows / on / high / ultra (or 0..4); unset means on where the
+	// card can trace rays. The check box is on for every value except off and keeps a finer value.
+	if (checkRayTracing)
+	{
+		OptionPreferences::const_iterator rayIt = pref->find( "RayTracing" );
+		const char *ray = rayIt == pref->end() ? NULL : rayIt->second.str();
+		const Bool rayOn = (ray == NULL) || (stricmp( ray, "off" ) != 0 && stricmp( ray, "no" ) != 0 && strcmp( ray, "0" ) != 0);
+		const Bool canTrace = TheGlobalData->m_rayTracingSupported != FALSE;
+		GadgetCheckBoxSetChecked( checkRayTracing, canTrace && rayOn );
+		checkRayTracing->winEnable( canTrace );
+	}
 
 	GadgetSliderSetPosition( sliderParticleCap, TheGlobalData->m_maxParticleCount );
 

@@ -408,6 +408,12 @@ public:
 	Bool m_archiveReplays;					///< keep a timestamped copy of every replay, instead of only the last one
 	Int m_bloomIntensity;				///< bloom strength in percent, 0 = off
 	Int m_bloomThreshold;				///< brightness in percent below which nothing blooms
+	Bool m_ambientOcclusion;		///< "AmbientOcclusion": screen space or ray traced occlusion in the native renderer
+	Bool m_antiAliasingFXAA;		///< "AntiAliasingFXAA": FXAA on frames the renderer does not smooth temporally
+	Bool m_dynamicLights;			///< "DynamicLights": explosions and light pulses light what is around them
+	Bool m_pixelLighting;			///< "PixelLighting": per pixel lighting of units and buildings
+	Bool m_clouds;						///< "Clouds": volumetric clouds when the camera is above the cloud layer
+	Bool m_rayTracingSupported;	///< set by the display once the device exists: the renderer can trace rays
 	Bool m_buildMapCache;
 	AsciiString m_initialFile;				///< If this is specified, load a specific map/replay from the command-line
 	AsciiString m_pendingFile;				///< If this is specified, use this map at the next game start
